@@ -12,29 +12,29 @@ from tkinter import messagebox
 import numpy as np
 from rdkit import Chem
 from rdkit.Chem import rdDepictor
-import aromaticity
-import chirality
-import conformers
-from iupac_name import NameLookup
-from common import ELEMENTS
-from common import INK
-from common import LABEL
-from common import BOND_TYPES
-from common import BOND_PX
-from common import PURPLE
-from common import GOLD
-from common import HOVER
-from common import BAR
-from common import CARD
-from common import EDGE
-from common import CHIP
-from common import TIPS
-from common import AUTO_H
-from common import UI_FONT
-from common import PRESETS
-from common import canvas_image
-from editor2d import Editor2DBase, Editor2DTools, Editor2DStudio
-from viewer3d import Viewer3DBase, Viewer3DTools, Viewer3DStudio, turn
+from engines import aromaticity
+from engines import stereochemistry
+from ui.panels import conformers
+from engines.naming import NameLookup
+from ui.theme import ELEMENTS
+from ui.theme import INK
+from ui.theme import LABEL
+from ui.theme import BOND_TYPES
+from ui.theme import BOND_PX
+from ui.theme import PURPLE
+from ui.theme import GOLD
+from ui.theme import HOVER
+from ui.theme import BAR
+from ui.theme import CARD
+from ui.theme import EDGE
+from ui.theme import CHIP
+from ui.theme import TIPS
+from ui.theme import AUTO_H
+from ui.theme import UI_FONT
+from ui.theme import PRESETS
+from ui.theme import canvas_image
+from ui.editor2d import Editor2DBase, Editor2DTools, Editor2DStudio
+from ui.viewer3d import Viewer3DBase, Viewer3DTools, Viewer3DStudio, turn
 
 
 class MolSketcher(Editor2DBase, Viewer3DBase):
@@ -105,7 +105,7 @@ class MolSketcher(Editor2DBase, Viewer3DBase):
         if getattr(self, "popout", None):  # second click on the icon closes it
             self.close_table()
             return
-        from ptable_panel import SERIES, category  # same colours as the big table
+        from ui.panels.ptable import SERIES, category  # same colours as the big table
         table = Chem.GetPeriodicTable()
         win = self.popout = tk.Frame(self.root, bg=CARD, highlightthickness=3,
                                      highlightbackground=PURPLE, highlightcolor=PURPLE)
@@ -749,7 +749,7 @@ class Studio(Sketcher, Editor2DStudio, Viewer3DStudio):
             mol = self.to_mol()
             Chem.SanitizeMol(mol)
             self.apply_stereo(mol)
-            result = mol, chirality.analyze(mol)
+            result = mol, stereochemistry.analyze(mol)
         except Exception:  # an unfinished drawing
             result = None, []
         self.stereo_key, self.stereo_result = key, result
@@ -776,7 +776,7 @@ class Studio(Sketcher, Editor2DStudio, Viewer3DStudio):
             self.status.config(text="Loading element data…")
             self.root.update_idletasks()
             try:
-                from ptable_panel import PeriodicPanel
+                from ui.panels.ptable import PeriodicPanel
                 self.ptable = PeriodicPanel(self.root, self.set_element)
             except ImportError as exc:
                 if retry and self.install_package("mendeleev", exc):
@@ -951,12 +951,3 @@ class Studio(Sketcher, Editor2DStudio, Viewer3DStudio):
         except Exception as exc:
             self.status.config(text=f"Save failed: {exc}")
 
-
-if __name__ == "__main__":
-    root = tk.Tk()
-    # Keep saves and dialogs in the folder that holds this file, wherever it is started from
-    here = os.path.dirname(os.path.abspath(__file__))
-    os.chdir(here)
-    Studio(root)
-    root.title(f"Molecule Sketcher - {os.path.abspath(__file__)}")
-    root.mainloop()

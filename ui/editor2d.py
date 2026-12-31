@@ -6,13 +6,13 @@ from tkinter import filedialog
 import numpy as np
 from rdkit import Chem
 from rdkit.Chem import rdDepictor
-import aromaticity
-import chirality
-import conformers
-from common import INK
-from common import LABEL
-from common import BOND_PX
-from common import UI_FONT
+from engines import aromaticity
+from engines import stereochemistry
+from ui.panels import conformers
+from ui.theme import INK
+from ui.theme import LABEL
+from ui.theme import BOND_PX
+from ui.theme import UI_FONT
 
 
 class Editor2DBase:
@@ -941,7 +941,7 @@ class Editor2DStudio(Editor2DTools):
         c = self.c2d
         for center in self.stereo()[1]:
             a = self.atoms[center["atom"]]
-            color = chirality.COLORS[center["label"]]
+            color = stereochemistry.COLORS[center["label"]]
             x, y = a["x"] + 17, a["y"] - 17
             c.create_oval(a["x"] - 15, a["y"] - 15, a["x"] + 15, a["y"] + 15, outline=color,
                           width=2, dash=(3, 2) if center["label"] == "?" else ())

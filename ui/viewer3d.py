@@ -7,15 +7,15 @@ from rdkit import Chem
 from rdkit.Chem import AllChem
 from rdkit.Chem import Descriptors
 from rdkit.Chem import rdMolDescriptors
-import aromaticity
-import chirality
-from common import INK
-from common import BALL
-from common import BOND_PX
-from common import PURPLE
-from common import AUTO_H
-from common import UI_FONT
-from common import canvas_image
+from engines import aromaticity
+from engines import stereochemistry
+from ui.theme import INK
+from ui.theme import BALL
+from ui.theme import BOND_PX
+from ui.theme import PURPLE
+from ui.theme import AUTO_H
+from ui.theme import UI_FONT
+from ui.theme import canvas_image
 
 
 SQUARE_PLANAR = {("Pt", 2), ("Pt", 0), ("Pd", 2), ("Pd", 0), ("Au", 3), ("Au", 1),
@@ -262,7 +262,7 @@ class Viewer3DTools(Viewer3DBase):
                 i = center["atom"]
                 if i not in visible:
                     continue
-                color = chirality.COLORS[center["label"]]
+                color = stereochemistry.COLORS[center["label"]]
 
                 def ring(p=screen[i], color=color, label=center["label"]):
                     r = scale * 0.62
@@ -371,7 +371,7 @@ class Viewer3DStudio(Viewer3DTools):
                 notes = []  # analysis lines that sit just above the name
                 if self.show_chiral:
                     mol, centers = self.stereo()
-                    notes.append(chirality.summary(mol, centers, ids) if mol else "")
+                    notes.append(stereochemistry.summary(mol, centers, ids) if mol else "")
                 if self.show_aromatic:
                     notes.append(aromaticity.summary(self.rings(), ids))
                 if notes:

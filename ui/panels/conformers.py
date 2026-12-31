@@ -9,8 +9,8 @@ from tkinter import filedialog
 
 from rdkit import Chem
 
-import chirality
-from common import CHIP, ELEMENTS, LABEL, canvas_image
+from engines import stereochemistry
+from ui.theme import CHIP, ELEMENTS, LABEL, canvas_image
 
 PURPLE, GOLD, CARD, EDGE, INK = "#4b2e83", "#e8d3a2", "#f5f2fb", "#a996d1", "#1f2933"
 BAR = "#e4dcf4"
@@ -580,7 +580,7 @@ class RingModel:
 
     def stereocenters(self):
         mol = self.to_rdkit()
-        return chirality.analyze(mol) if mol is not None else []
+        return stereochemistry.analyze(mol) if mol is not None else []
 
     # ----- what the drawing means for the chairs -----
     def group_info(self, ring_atom, first):
@@ -958,7 +958,7 @@ class ConformerPanel(tk.Frame):
 
     def ring_badge(self, canvas, x, y, label, size):
         """Dashed ring round a stereocenter with its R/S letter beside it."""
-        color = chirality.COLORS.get(label, PURPLE)
+        color = stereochemistry.COLORS.get(label, PURPLE)
         canvas.create_oval(x - size, y - size, x + size, y + size, outline=color, width=2,
                            dash=(3, 2) if label == "?" else ())
         bx, by = x + size * 1.15, y - size * 1.15
