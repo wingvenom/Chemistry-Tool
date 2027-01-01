@@ -65,3 +65,24 @@ class Segmented(tk.Frame):
         if index is None:
             return self.values.index(self.get())
         self.choice.set(self.values[index])
+
+
+class Debounce:
+    """Runs `action` once typing pauses, so half-typed values are not worked on."""
+
+    def __init__(self, widget, action, delay=250):
+        self.widget, self.action, self.delay, self.job = widget, action, delay, None
+        widget.bind("<Destroy>", lambda e: self.cancel() if e.widget is widget else None, add="+")
+
+    def __call__(self, *_event):
+        self.cancel()
+        self.job = self.widget.after(self.delay, self.run)
+
+    def cancel(self):
+        if self.job:
+            self.widget.after_cancel(self.job)
+            self.job = None
+
+    def run(self):
+        self.job = None
+        self.action()

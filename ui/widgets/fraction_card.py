@@ -9,6 +9,96 @@ from ui.theme import BAR, CARD, EDGE, HOVER, INK, PURPLE, UI_FONT
 BAD, BAD_BG, WHITE = "#d11f1f", "#ffe3e3", "#ffffff"
 
 
+def word(parent, text, bg, fg, size=13):
+    return tk.Label(parent, text=text, bg=bg, fg=fg, font=("Helvetica", size, "bold"))
+
+
+def render_tokens(parent, tokens, bg, leaf=None, slots=(), size=13):
+    """Pack tokens left to right. "[ a | b ]" is a stacked fraction and "//" starts a new line."""
+    colour = INK if bg == WHITE else PURPLE
+    if "//" in tokens:
+        line = []
+        for token in [*tokens, "//"]:
+            if token != "//":
+                line.append(token)
+                continue
+            row = tk.Frame(parent, bg=bg)
+            row.pack(side=tk.TOP)
+            render_tokens(row, line, bg, leaf, slots, size)
+            line = []
+        return
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if tokens[i:i + 2] in (["^", "2"], ["^", "3"]):
+            word(parent, {"2": "²", "3": "³"}[tokens[i + 1]], bg, colour, size).pack(side=tk.LEFT, anchor="n")
+            i += 2
+            continue
+        if token == "[":
+            depth, bar, j = 1, None, i
+            while depth:
+                j += 1
+                depth += {"[": 1, "]": -1}.get(tokens[j], 0)
+                if tokens[j] == "|" and depth == 1:
+                    bar = j
+            stack = tk.Frame(parent, bg=bg)
+            stack.pack(side=tk.LEFT, padx=2)
+            for part in (tokens[i + 1:bar], None, tokens[bar + 1:j]):
+                if part is None:
+                    tk.Frame(stack, bg=INK, height=2).pack(fill=tk.X, pady=2)
+                    continue
+                row = tk.Frame(stack, bg=bg)
+                row.pack()
+                render_tokens(row, part, bg, leaf, slots, size)
+            i = j
+        elif leaf and token in slots:
+            leaf(parent, token).pack(side=tk.LEFT)
+        else:
+            word(parent, token, bg, colour, size).pack(side=tk.LEFT, padx=1)
+        i += 1
+
+
+class Work(tk.Frame):
+    """"Show your work", laid out like the cards. Long lines scroll sideways."""
+
+    def __init__(self, parent):
+        super().__init__(parent, bg=CARD, highlightthickness=1, highlightbackground=EDGE)
+        self.columnconfigure(0, weight=1)
+        self.view = tk.Canvas(self, bg=CARD, highlightthickness=0, width=100, height=10)
+        self.view.grid(row=0, column=0, sticky="ew")
+        self.bar = tk.Scrollbar(self, orient=tk.HORIZONTAL, command=self.view.xview)
+        self.view.config(xscrollcommand=self.bar.set)
+        self.body = tk.Frame(self.view, bg=CARD, padx=10, pady=6)
+        self.view.create_window(0, 0, window=self.body, anchor="nw")
+        self.body.bind("<Configure>", self.fit)
+        self.view.bind("<Configure>", self.fit)
+        self.text = ""
+
+    def fit(self, _event=None):
+        width, height = self.body.winfo_reqwidth(), self.body.winfo_reqheight()
+        self.view.config(scrollregion=(0, 0, width, height), height=height)
+        if width > self.view.winfo_width() > 1:
+            self.bar.grid(row=1, column=0, sticky="ew")
+        else:
+            self.bar.grid_remove()
+
+    def set(self, lines):
+        """lines: ("head", text), ("text", text) or ("eq", tokens)."""
+        for child in self.body.winfo_children():
+            child.destroy()
+        for kind, value in lines:
+            if kind == "eq":
+                row = tk.Frame(self.body, bg=CARD)
+                row.pack(anchor="w", padx=12, pady=3)
+                render_tokens(row, list(value), CARD, size=12)
+            else:
+                head = kind == "head"
+                tk.Label(self.body, text=value, bg=CARD, fg=PURPLE if head else INK, justify=tk.LEFT,
+                         font=("Helvetica", 11, "bold") if head else UI_FONT, wraplength=440).pack(
+                    anchor="w", padx=0 if head else 12, pady=(6, 0) if head else 0)
+        self.text = "\n".join(v if k != "eq" else " ".join(v) for k, v in lines)
+
+
 class FractionCard(tk.Frame):
     def __init__(self, parent, formula="solution_prep"):
         super().__init__(parent, bg=WHITE)
@@ -22,11 +112,12 @@ class FractionCard(tk.Frame):
         self.stage = tk.Frame(self, bg=WHITE, highlightthickness=1, highlightbackground=EDGE,
                               padx=10, pady=10)
         self.stage.grid(sticky="ew")
-        tk.Button(self, text="Calculate", command=lambda: self.update_result(strict=True),
-                  bg=PURPLE, fg=WHITE, activebackground=EDGE, relief=tk.FLAT, padx=16).grid(sticky="e", pady=6)
         self.message = tk.Label(self, bg=CARD, fg=INK, justify=tk.LEFT, anchor="w", font=UI_FONT,
                                 padx=10, pady=8)
         self.message.grid(sticky="ew")
+        self.work = Work(self)
+        self.work.grid(sticky="ew")
+        self.work.grid_remove()
         self.bind("<Configure>", lambda e: self.fit(e.width))
         self.set_formula(formula)
 
@@ -57,6 +148,7 @@ class FractionCard(tk.Frame):
         for child in (*self.stage.winfo_children(), *self.header.winfo_children()):
             child.destroy()
         self.boxes, self.copies = {}, {}  # a variable can appear in more than one place
+        self.touched = set()
         tokens = ce.layout(self.formula, target)
         symbolic = tk.Frame(self.header, bg=CARD)
         symbolic.pack()
@@ -80,39 +172,10 @@ class FractionCard(tk.Frame):
         self.update_result()
 
     def word(self, parent, text, bg, fg):
-        return tk.Label(parent, text=text, bg=bg, fg=fg, font=("Helvetica", 13, "bold"))
+        return word(parent, text, bg, fg)
 
     def render(self, parent, tokens, bg, leaf):
-        """Pack layout tokens left to right; "[ a | b ]" becomes a stacked fraction."""
-        i = 0
-        while i < len(tokens):
-            token = tokens[i]
-            if tokens[i:i + 2] == ["^", "2"]:
-                self.word(parent, "²", bg, INK if bg == WHITE else PURPLE).pack(side=tk.LEFT, anchor="n")
-                i += 2
-                continue
-            if token == "[":
-                depth, bar, j = 1, None, i
-                while depth:
-                    j += 1
-                    depth += {"[": 1, "]": -1}.get(tokens[j], 0)
-                    if tokens[j] == "|" and depth == 1:
-                        bar = j
-                stack = tk.Frame(parent, bg=bg)
-                stack.pack(side=tk.LEFT, padx=2)
-                for part in (tokens[i + 1:bar], None, tokens[bar + 1:j]):
-                    if part is None:
-                        tk.Frame(stack, bg=INK, height=3).pack(fill=tk.X, pady=3)
-                        continue
-                    row = tk.Frame(stack, bg=bg)
-                    row.pack()
-                    self.render(row, part, bg, leaf)
-                i = j
-            elif token in self.slots:
-                leaf(parent, token).pack(side=tk.LEFT)
-            else:
-                self.word(parent, token, bg, INK if bg == WHITE else PURPLE).pack(side=tk.LEFT, padx=1)
-            i += 1
+        render_tokens(parent, tokens, bg, leaf, self.slots)
 
     def slot(self, parent, key):
         symbol, units = self.slots[key]["symbol"], self.slots[key]["units"]
@@ -124,7 +187,7 @@ class FractionCard(tk.Frame):
             name.config(command=lambda: self.set_target(key), cursor="hand2")
         name.pack(fill=tk.X)
         shown = tk.StringVar(self) if solved else self.text[key]
-        box = tk.Entry(frame, textvariable=shown, width=7, justify=tk.CENTER, font=UI_FONT, relief=tk.FLAT,
+        box = tk.Entry(frame, textvariable=shown, width=10 if solved else 7, justify=tk.CENTER, font=UI_FONT, relief=tk.FLAT,
                        highlightthickness=2, highlightbackground=PURPLE if solved else EDGE,
                        highlightcolor=PURPLE, readonlybackground=HOVER)
         if solved:
@@ -132,6 +195,8 @@ class FractionCard(tk.Frame):
             box.output = shown
         box.pack(fill=tk.X, ipady=4, pady=2)
         box.bind("<Return>", lambda _e: self.update_result(strict=True))
+        if not solved:
+            box.bind("<FocusOut>", lambda _e: self.leave(key))
         if len(units) > 1:
             ttk.Combobox(frame, textvariable=self.unit[key], values=list(units), state="readonly",
                          width=6).pack()
@@ -166,15 +231,27 @@ class FractionCard(tk.Frame):
         if key in self.boxes:
             self.update_result()
 
+    def leave(self, key):
+        """A box visited and left empty counts as missing."""
+        self.touched.add(key)
+        self.update_result()
+
     def update_result(self, strict=False):
         """Live while typing; `strict` also marks the empty boxes red."""
         raw = {k: (self.text[k].get(), self.unit[k].get()) for k in self.text}
         result = ce.solve_formula(self.formula, self.target, raw)
+        if result.work:  # formatted working replaces the one-line message
+            self.work.set(result.work)
+            self.work.grid()
+            self.message.grid_remove()
+        else:
+            self.work.grid_remove()
+            self.message.grid()
         names = {k: s["symbol"] for k, s in self.slots.items()}
         for key, box in ((k, b) for k, boxes in self.copies.items() for b in boxes):
             if key != self.target:
                 why = result.bad.get(key)
-                red = why is not None and (strict or why != "missing")
+                red = why is not None and (strict or why != "missing" or key in self.touched)
                 box.config(bg=BAD_BG if red else WHITE, highlightbackground=BAD if red else EDGE)
         self.boxes[self.target].output.set(result.rounded)
         if result.error:
@@ -186,3 +263,36 @@ class FractionCard(tk.Frame):
                                 fg=BAD if wrong else INK)
         else:
             self.message.config(text="\n".join(result.steps), fg=INK)
+
+
+class SolubilityCard(FractionCard):
+    def __init__(self, parent, salt="CaF2"):
+        super().__init__(parent, ce.ksp_card(salt))
+        for widget in self.grid_slaves():
+            widget.grid_configure(row=int(widget.grid_info()["row"]) + 1)
+        row = tk.Frame(self, bg="#ffffff")
+        row.grid(row=0, sticky="w", pady=4)
+        tk.Label(row, text="Salt formula", bg="#ffffff", fg=INK).pack(side=tk.LEFT)
+        self.salt = tk.Entry(row, font=UI_FONT, width=12, relief=tk.FLAT, highlightthickness=2,
+                             highlightbackground=EDGE, highlightcolor=PURPLE)
+        self.salt.insert(0, salt)
+        self.salt.pack(side=tk.LEFT, padx=6)
+        self.salt.bind("<KeyRelease>", lambda _e: self.use_salt())
+        self.ions = tk.Label(row, bg=CARD, fg=PURPLE, padx=8, text=ce.FORMULAS[self.formula]["note"])
+        self.ions.pack(side=tk.LEFT)
+
+    def use_salt(self):
+        """Switch the equation to match the salt, keeping what has been typed."""
+        try:
+            formula = ce.ksp_card(self.salt.get().strip())
+        except ValueError as exc:
+            self.ions.config(text=str(exc), fg=BAD)
+            return
+        self.ions.config(text=ce.FORMULAS[formula]["note"], fg=PURPLE)
+        if formula == self.formula:
+            return
+        target, kept = self.target, {k: v.get() for k, v in self.text.items()}
+        self.set_formula(formula)
+        for key, value in kept.items():
+            self.text[key].set(value)
+        self.set_target(target)

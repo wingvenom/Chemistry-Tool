@@ -74,6 +74,9 @@ def test_every_rearrangement_agrees(formula):
                "michaelis": {"v": 4}, "vapor": {"p0": 2}, "arrhenius": {"t": 300, "a": 1e9},
                "beer_lambert": {"a": 2}, "rate": {"a": 3, "b": 1.5},
                "conc_cell": {"hi": 2, "lo": 0.5},
+               "diluted_acid": {"v2": 20}, "diluted_base": {"v2": 20},
+               "drift_base": {"a": 3, "ha": 3, "add": 1}, "drift_acid": {"a": 3, "ha": 3, "add": 1},
+               "alpha_base": {"f": 0.4}, "alpha_acid": {"f": 0.4}, "buffer_acid": {}, "buffer_base": {},
                "vdw": {"v": 10, "n": 2, "t": 300, "a": 3, "b": 0.04}}
     values.update(special.get(formula, {}))
 
@@ -111,12 +114,13 @@ def test_every_card_opens():
                 for i, form in enumerate(p.forms):
                     p.form_box.current(i)
                     p.show_form()
-                    assert (p.card is not None) == ((name, form["name"]) in panel.CARDS)
-                    if p.card:
+                    own = (name, form["name"]) in panel.TABLES
+                    assert (p.card is not None) == ((name, form["name"]) in p.cards or own)
+                    if p.card and not own:
                         opened.add((name, form["name"]))
                         for target in ce.targets(p.card.formula):
                             p.card.set_target(target)
-    assert opened == set(panel.CARDS)
+    assert opened == set(panel.CARDS) | set(acid_base.AcidBasePanel.cards)
     root.destroy()
 
 
@@ -129,6 +133,9 @@ def test_card_conclusions():
 
 def test_every_card_variable_can_be_solved_for():
     for name, spec in ce.FORMULAS.items():
+        if name == "capacity":  # pH and pKa each have two answers
+            assert ce.targets(name) == ["beta", "c"]
+            continue
         assert ce.targets(name) and set(ce.targets(name)) == {s["key"] for s in spec["slots"]}, name
 
 

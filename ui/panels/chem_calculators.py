@@ -4,7 +4,7 @@ from tkinter import ttk
 
 from engines import calc_engine as ce
 from engines.calc_engine import CONC, ENERGY, ENTROPY, LENGTH, MASS, PRES, TEMP, TIME, VOL
-from ui.panels.widgets import FractionEq, Segmented
+from ui.panels.widgets import Debounce, FractionEq, Segmented
 from ui.theme import BAR, CARD, EDGE, HOVER, INK, PURPLE, UI_FONT
 
 def F(key, label, kind="num", units=None, optional=False, choices=None):
@@ -687,11 +687,41 @@ CARDS = {("Solution prep", "Weigh a solid"): "solution_prep", ("Dilution", "Dilu
          ("Photon energy", "E = hν"): "planck", ("Photon energy", "E = hc/λ"): "photon",
          ("Photon energy", "c = λν"): "wave", ("Retention factor", "Rf"): "rf",
          ("Henderson-Hasselbalch", "pH (acid buffer)"): "ph",
-         ("Henderson-Hasselbalch", "pOH (base buffer)"): "poh"}
+         ("Henderson-Hasselbalch", "pOH (base buffer)"): "poh",
+         ("Solubility (Ksp)", "Find solubility"): "ksp", ("Solubility (Ksp)", "Find Ksp"): "ksp"}
+
+
+# calculators with their own widget: (calculator, form) -> (kind, unknown to start with)
+TABLES = {("ICE table", "ICE"): "ice"}
+
+
+def work_lines(steps):
+    """Group plain step lines under headings and stack any "a ÷ b"."""
+    headings = {"Given": "Given", "Substitute": "Substitute", "Result": "Answer", "Conclusion": "Conclusion"}
+    lines, current = [], None
+    for step in steps:
+        tag, sep, rest = step.partition(": ")
+        heading = headings.get(tag) if sep else None
+        text = rest if heading else step
+        heading = heading or "Working"
+        if heading != current:
+            current = heading
+            lines.append(("head", heading))
+        parts = text.split(" = ")
+        if len(text) < 70 and any(" ÷ " in p for p in parts) and all(p.count(" ÷ ") < 2 for p in parts):
+            tokens = []
+            for i, part in enumerate(parts):
+                top, divided, bottom = part.partition(" ÷ ")
+                tokens += ["="] if i else []
+                tokens += ["[", top, "|", bottom, "]"] if divided else [part]
+            lines.append(("eq", tokens))
+        else:
+            lines.append(("text", text))
+    return lines
 
 
 class ChemCalculatorsPanel(tk.Frame):
-    title, catalog = "Chemistry calculators", CALCULATORS
+    title, catalog, cards = "Chemistry calculators", CALCULATORS, CARDS
 
     def __init__(self, parent, open_acid_base=None):
         """open_acid_base: optional callback that shows the pH and titration panel."""
@@ -767,9 +797,6 @@ class ChemCalculatorsPanel(tk.Frame):
         self.form = tk.Frame(body, bg=BG)
         self.form.grid(sticky="ew")
         self.form.columnconfigure(1, weight=1)
-        tk.Button(body, text="Calculate", command=self.calculate, bg=PURPLE, fg="white",
-                  activebackground=EDGE, relief=tk.FLAT, font=("Helvetica", 11, "bold"),
-                  padx=18, pady=3).grid(sticky="e", pady=6)
         summary = tk.Frame(body, bg=CARD)
         summary.grid(sticky="ew")
         summary.columnconfigure(0, weight=1)
@@ -792,6 +819,12 @@ class ChemCalculatorsPanel(tk.Frame):
         self.output.config(yscrollcommand=scroll.set)
         self.output.bind("<Button-1>", lambda _e: self.output.focus_set())  # so text can be copied
         self.body, self.card, self.hidden = body, None, []
+        self.live = Debounce(self, lambda: self.calculate(strict=False))
+        self.touched = set()
+        self.plain = work  # plain text box, used for errors
+        from ui.widgets.fraction_card import Work
+        self.work = Work(body)
+        self.work.grid(sticky="ew")
         self.category.set(next(iter(self.catalog)))
         self.show_category()
 
@@ -812,20 +845,28 @@ class ChemCalculatorsPanel(tk.Frame):
         for widget in self.hidden:
             widget.grid()
         self.hidden = []
-        formula = CARDS.get((self.choice.get(), self.current["name"]))
-        if not formula:
+        formula = self.cards.get((self.choice.get(), self.current["name"]))
+        kind = TABLES.get((self.choice.get(), self.current["name"]))
+        if not formula and not kind:
             return
-        from ui.widgets.fraction_card import FractionCard
+        from ui.widgets.fraction_card import FractionCard, SolubilityCard
+        from ui.widgets.ice_table import IceTable
         self.hidden = self.body.grid_slaves()[:]
         top = min(self.hidden, key=lambda w: int(w.grid_info()["row"]))
         self.hidden.remove(top)  # the category tabs and dropdown stay
-        if len(self.forms) > 1:  # so does the equation selector, without "solve for"
+        if len(self.forms) > 1 and formula != "ksp":  # so does the equation selector, without "solve for"
             self.hidden.remove(self.form_box.master)
             self.target_label.grid_remove()
             self.target_box.grid_remove()
         for widget in self.hidden:
             widget.grid_remove()
-        self.card = FractionCard(self.body, formula)
+        if kind == "ice":
+            self.card = IceTable(self.body)
+        elif formula == "ksp":
+            self.card = SolubilityCard(self.body)
+            self.card.set_target("ksp" if self.current["name"] == "Find Ksp" else "s")
+        else:
+            self.card = FractionCard(self.body, formula)
         self.card.grid(row=20, sticky="ew", pady=6)
 
     def show_calculator(self):
@@ -864,11 +905,17 @@ class ChemCalculatorsPanel(tk.Frame):
         e = tk.Entry(parent, font=UI_FONT, width=10, relief=tk.FLAT, highlightthickness=2,
                      highlightbackground=OK, highlightcolor=PURPLE)
         e.grid(sticky="ew", ipady=3, **grid)
+        e.var = tk.StringVar(e)
+        e.config(textvariable=e.var)
+        e.var.trace_add("write", self.live)
         e.bind("<Return>", lambda _e: self.calculate())
-        e.bind("<Key>", lambda _e: e.config(bg=BG, highlightbackground=OK), add="+")
+        # a box you have visited and left empty is marked as missing
+        e.bind("<FocusOut>", lambda _e: (self.touched.add(str(e)), self.live()), add="+")
         return e
 
     def show_fields(self):
+        self.live.cancel()
+        self.touched = set()
         for child in self.form.winfo_children():
             child.destroy()
         self.inputs, row = {}, 0
@@ -889,22 +936,27 @@ class ChemCalculatorsPanel(tk.Frame):
             unit = None
             if f["kind"] == "choice" and len(f["choices"]) <= 4:
                 widget = Segmented(self.form, f["choices"])
+                widget.choice.trace_add("write", self.live)
                 widget.grid(row=row, column=1, columnspan=2, sticky="ew", padx=(8, 0), pady=2)
             elif f["kind"] == "choice":
                 widget = ttk.Combobox(self.form, values=f["choices"], state="readonly", font=UI_FONT)
                 widget.current(0)
+                widget.bind("<<ComboboxSelected>>", self.live)
                 widget.grid(row=row, column=1, columnspan=2, sticky="ew", padx=(8, 0), pady=2)
             else:
                 widget = self.entry(self.form, row=row, column=1, padx=(8, 0), pady=2)
                 if f["units"]:
                     unit = ttk.Combobox(self.form, values=list(f["units"]), state="readonly", width=9)
                     unit.current(0)
+                    unit.bind("<<ComboboxSelected>>", self.live)
                     unit.grid(row=row, column=2, padx=(4, 0))
             self.inputs[f["key"]] = ([widget], unit)
             row += 1
         self.show("")
 
-    def calculate(self):
+    def calculate(self, strict=True):
+        """Runs as you type (strict=False). Enter marks every missing box."""
+        self.live.cancel()
         raw = {}
         for key, (widgets, unit) in self.inputs.items():
             texts = [w.get() for w in widgets]
@@ -915,16 +967,24 @@ class ChemCalculatorsPanel(tk.Frame):
         try:
             result, bad = solve_with_work(self.choice.get(), self.current, raw, self.target())
         except (ValueError, ZeroDivisionError, OverflowError) as exc:
-            self.show(f"⚠ {exc}", BAD)
+            self.show(f"⚠ {exc}", BAD if strict else INK)
             return
-        for key in bad:
+        except Exception:  # half-typed text must never break the panel
+            self.show("⚠ Check the inputs.", BAD if strict else INK)
+            return
+        marked = []
+        for key, why in bad.items():
             widgets = self.inputs[key][0]
             for w in widgets:
-                if len(widgets) == 1 or not w.get().strip():
+                empty = not w.get().strip()
+                if (len(widgets) == 1 or empty) and (strict or not empty or str(w) in self.touched):
                     w.config(bg=BAD_BG, highlightbackground=BAD)
+                    marked.append(key)
         if bad:
             names = {f["key"]: f["label"] for f in self.current["fields"]}
-            self.show("\n".join(f"⚠ {names[k]} {why}." for k, why in bad.items()), BAD)
+            wrong = [f"⚠ {names[k]} {why}." for k, why in bad.items() if strict or k in marked]
+            waiting = "Fill in: " + ", ".join(names[k] for k in bad)
+            self.show("\n".join(wrong) or waiting, BAD if wrong else INK)
         else:
             tag = result.meta.get("tag")
             self.show("\n".join(result.steps), answer=result.answer + (f"\n({tag})" if tag else ""),
@@ -948,6 +1008,13 @@ class ChemCalculatorsPanel(tk.Frame):
         self.output.delete("1.0", tk.END)
         self.output.insert("1.0", text)
         self.output.config(state=tk.DISABLED)
+        if answer:
+            self.work.set(work_lines(text.split("\n")))
+            self.work.grid()
+            self.plain.grid_remove()
+        else:
+            self.work.grid_remove()
+            self.plain.grid()
 
     def copy_answer(self):
         self.clipboard_clear()

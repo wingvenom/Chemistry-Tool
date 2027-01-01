@@ -3,6 +3,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from engines import phpka
+from ui.panels.widgets import Debounce
 from ui.theme import CARD, EDGE, GOLD, PURPLE, UI_FONT
 
 # name: (analyte kind, analyte pKs, titrant kind, titrant pKs); () means strong
@@ -23,6 +24,7 @@ class TitrationView(tk.Frame):
     def __init__(self, parent):
         super().__init__(parent, bg="white", padx=12, pady=6)
         self.curve = None
+        self.live = Debounce(self, lambda: self.plot(strict=False))
         self.columnconfigure(1, weight=1)
         self.rowconfigure(8, weight=1)
         self.type = ttk.Combobox(self, values=list(TYPES), state="readonly", font=UI_FONT)
@@ -37,10 +39,11 @@ class TitrationView(tk.Frame):
             e = tk.Entry(self, font=UI_FONT, width=10, relief=tk.FLAT, highlightthickness=2,
                          highlightbackground=EDGE, highlightcolor=PURPLE)
             e.grid(row=row, column=1, sticky="ew", padx=(8, 0), pady=1)
+            e.var = tk.StringVar(e)
+            e.config(textvariable=e.var)
+            e.var.trace_add("write", self.live)
             e.bind("<Return>", lambda _e: self.plot())
             self.entries[key] = e
-        tk.Button(self, text="Draw curve", command=self.plot, bg=PURPLE, fg="white", relief=tk.FLAT,
-                  padx=14).grid(row=6, column=1, sticky="e", pady=4)
         self.canvas = tk.Canvas(self, bg=CARD, height=260, width=50, highlightthickness=0)
         self.canvas.grid(row=8, column=0, columnspan=2, sticky="nsew")
         self.canvas.bind("<Configure>", lambda _e: self.draw())
@@ -69,7 +72,8 @@ class TitrationView(tk.Frame):
                 widget.grid() if show else widget.grid_remove()
         self.plot()
 
-    def plot(self):
+    def plot(self, strict=True):
+        self.live.cancel()
         kind, pks, other, other_pks = TYPES[self.type.get()]
         needed = ["ca", "va", "ct"] + (["pa"] if pks else []) + (["pt"] if other_pks else [])
         values, bad = {}, False
@@ -79,7 +83,8 @@ class TitrationView(tk.Frame):
                 values[key] = [float(x) for x in e.get().split(",")]
                 e.config(bg="white", highlightbackground=EDGE)
             except ValueError:
-                e.config(bg="#ffe3e3", highlightbackground="#d11f1f")
+                if strict or e.get().strip():
+                    e.config(bg="#ffe3e3", highlightbackground="#d11f1f")
                 bad = True
         self.curve = None
         try:

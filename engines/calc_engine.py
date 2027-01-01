@@ -18,7 +18,7 @@ from functools import reduce
 from rdkit import Chem
 from rdkit.Chem import AllChem
 
-from engines.phpka import ratio_for_ph
+from engines.phpka import KW, ratio_for_ph, strong_ph
 from engines.mol_props import SYMBOLS, degree_of_unsaturation, parse_formula
 
 __all__ = ["degree_of_unsaturation", "molar_mass", "balance_equation", "empirical_formula",
@@ -455,6 +455,8 @@ def serial_dilution(stock: float, factor: float, steps: int,
     _positive(stock=stock, final_volume=final_volume, steps=steps)
     if factor <= 1 or steps != int(steps):
         raise ValueError("Factor must be above 1 and steps a whole number.")
+    if steps > 100:
+        raise ValueError("Use 100 tubes or fewer.")
     transfer = final_volume / factor
     return [DilutionStep(i, stock / factor ** i, transfer, final_volume - transfer)
             for i in range(1, int(steps) + 1)]
@@ -502,6 +504,41 @@ def _root(f, low: float, high: float) -> float:
     return (low + high) / 2
 
 
+def ice_quadratic(nu: dict[str, int], start: dict[str, float],
+                  k: float) -> tuple[float, float, float, tuple[float, ...]] | None:
+    """(a, b, c, roots) of a·x² + b·x + c = 0, or None if the problem is of higher degree.
+
+    Comes from products(initial + νx) − K · reactants(initial + νx) = 0.
+    """
+    def expand(sign):
+        poly = [1.0]
+        for s, n in nu.items():
+            for _ in range(n * sign if n * sign > 0 else 0):
+                grown = [0.0] * (len(poly) + 1)
+                for i, value in enumerate(poly):
+                    grown[i] += value * start[s]
+                    grown[i + 1] += value * n
+                poly = grown
+        return poly
+
+    top, bottom = expand(1), expand(-1)
+    size = max(len(top), len(bottom), 3)
+    top, bottom = top + [0.0] * (size - len(top)), bottom + [0.0] * (size - len(bottom))
+    poly = [t - k * b for t, b in zip(top, bottom)]
+    tiny = 1e-12 * max(1.0, *(abs(v) for v in poly))
+    if any(abs(v) > tiny for v in poly[3:]):
+        return None
+    c0, b1, a2 = poly[:3]
+    if abs(a2) <= tiny:
+        return (0.0, b1, c0, (-c0 / b1,)) if abs(b1) > tiny else None
+    disc = b1 * b1 - 4 * a2 * c0
+    if disc < 0:
+        return None
+    # the stable form of the formula, so a very small root is not lost to rounding
+    q = -(b1 + math.copysign(math.sqrt(disc), b1)) / 2
+    return a2, b1, c0, tuple(sorted({q / a2, c0 / q if q else 0.0}, key=abs))
+
+
 def ice_table(equation: str, initial: dict[str, float],
               k: float) -> dict[str, tuple[float, float, float]]:
     """{species: (initial, change, equilibrium)}. Species marked (s) or (l) are left out of K."""
@@ -540,7 +577,14 @@ def ice_table(equation: str, initial: dict[str, float],
         low = -1.0
         while f(low) > 0 and low > -1e12:
             low *= 2
-    x = _root(f, low, high)
+    exact = ice_quadratic(nu, start, k)
+    if exact:
+        # take the root that keeps every concentration at zero or above
+        x = next((min(max(r, low), high) for r in exact[3]
+                  if all(start[s] + n * r >= -1e-9 * max(1.0, *start.values()) for s, n in nu.items())), None)
+        if x is not None:
+            return {s: (start[s], n * x, max(0.0, start[s] + n * x)) for s, n in nu.items()}
+    x = _root(f, low, high)  # higher than quadratic: narrow in numerically
     # An extreme K leaves x pressed against a limit, which is accepted as complete reaction.
     at_limit = min(x - low, high - x) <= 1e-9 * max(abs(low), abs(high), 1e-30)
     if abs(f(x)) > 1e-6 and not at_limit:
@@ -1503,6 +1547,152 @@ FORMULAS["vdw"] = dict(_custom(
     presets={gas: {"a": a, "b": b} for gas, (a, b) in VDW.items()})
 
 
+# ---------- acids and bases cards ----------
+_WATER = "Water's own ions are counted too, which only matters below about 1e-6 M."
+_N_H = _s("n", "H⁺ each", exact=True, default="1")
+_N_OH = _s("n", "OH⁻ each", exact=True, default="1")
+_PH, _PK = _s("ph", "pH", signed=True), _s("pk", "pKa", signed=True)
+
+
+def _strong(kind: str, diluted: bool) -> dict:
+    """pH of a strong acid or base, optionally after diluting v1 to v2."""
+    def ion(v):  # n × concentration that gives this pH
+        h = 10 ** (-v["ph"] if kind == "acid" else v["ph"] - 14)
+        return h - KW / h
+
+    def factor(v):
+        if not diluted:
+            return 1.0
+        if v["v2"] < v["v1"]:
+            raise ValueError("Final volume is smaller than the starting volume.")
+        return v["v1"] / v["v2"]
+
+    inside = "n × c × v1" if diluted else "n × c"
+    inside = f"[ {inside} | v2 ]" if diluted else inside
+    forms = {"ph": ((f"− log( {inside} )" if kind == "acid" else f"14 + log( {inside} )"),
+                    lambda v: strong_ph(v["c"] * factor(v), kind, v["n"]))}
+    bracket = "10^( − ph )" if kind == "acid" else "10^( ph − 14 )"
+    slots = [_PH, _s("c", "c", CONC), _N_H if kind == "acid" else _N_OH]
+    if diluted:
+        slots += [_s("v1", "V1", VOL), _s("v2", "V2", VOL)]
+        forms["c"] = (f"[ {bracket} × v2 | n × v1 ]", lambda v: ion(v) * v["v2"] / (v["n"] * v["v1"]))
+        forms["n"] = (f"[ {bracket} × v2 | c × v1 ]", lambda v: ion(v) * v["v2"] / (v["c"] * v["v1"]))
+        forms["v1"] = (f"[ {bracket} × v2 | n × c ]", lambda v: ion(v) * v["v2"] / (v["n"] * v["c"]))
+        forms["v2"] = (f"[ n × c × v1 | {bracket} ]", lambda v: v["n"] * v["c"] * v["v1"] / ion(v))
+    else:
+        forms["c"] = (f"[ {bracket} | n ]", lambda v: ion(v) / v["n"])
+        forms["n"] = (f"[ {bracket} | c ]", lambda v: ion(v) / v["c"])
+    return dict(_custom(slots, **forms), notes=[_WATER])
+
+
+def _weak(kind: str) -> dict:
+    label = "Ka" if kind == "acid" else "Kb"
+    x = "10^( − ph )" if kind == "acid" else "10^( ph − 14 )"
+
+    def ion(v):
+        return 10 ** (-v["ph"] if kind == "acid" else v["ph"] - 14)
+
+    def ph(v):
+        root = (-v["k"] + math.sqrt(v["k"] ** 2 + 4 * v["k"] * v["c"])) / 2
+        return -math.log10(root) if kind == "acid" else 14 + math.log10(root)
+
+    inside = "[ − k + √( k ^ 2 + 4 × k × c ) | 2 ]"
+    return dict(_custom(
+        [_PH, _s("k", label), _s("c", "c", CONC)],
+        ph=((f"− log( {inside} )" if kind == "acid" else f"14 + log( {inside} )"), ph),
+        k=(f"[ ( {x} ) ^ 2 | c − {x} ]", lambda v: ion(v) ** 2 / (v["c"] - ion(v))),
+        c=(f"[ ( {x} ) ^ 2 | k ] + {x}", lambda v: ion(v) ** 2 / v["k"] + ion(v))),
+        notes=["Ignores water's own ions, so avoid it for very dilute or very weak solutions."])
+
+
+def _buffer_mass(form: str) -> dict:
+    """Grams of the acid or the base form: total moles split by Henderson-Hasselbalch."""
+    sign = 1 if form == "acid" else -1
+    ratio = "10^( ph − pk )" if form == "acid" else "10^( pk − ph )"
+
+    def split(v):
+        return 1 + 10 ** (sign * (v["ph"] - v["pk"]))
+
+    def ph_or_pk(v, want):
+        gap = sign * math.log10(v["c"] * v["v"] * v["mm"] / v["mass"] - 1)
+        return v["pk"] + gap if want == "ph" else v["ph"] - gap
+
+    whole = "c × v × mm"
+    top = f"mass × ( 1 + {ratio} )"
+    inner = f"log( [ {whole} | mass ] − 1 )"
+    return _custom(
+        [_s("mass", f"{form} mass", GRAMS), _s("c", "total c", CONC), _s("v", "V", VOL),
+         _s("mm", f"{form} molar mass", "g/mol"), _PH, _PK],
+        mass=(f"[ {whole} | 1 + {ratio} ]", lambda v: v["c"] * v["v"] * v["mm"] / split(v)),
+        c=(f"[ {top} | v × mm ]", lambda v: v["mass"] * split(v) / (v["v"] * v["mm"])),
+        v=(f"[ {top} | c × mm ]", lambda v: v["mass"] * split(v) / (v["c"] * v["mm"])),
+        mm=(f"[ {top} | c × v ]", lambda v: v["mass"] * split(v) / (v["c"] * v["v"])),
+        ph=(f"pk {'+' if sign > 0 else '−'} {inner}", lambda v: ph_or_pk(v, "ph")),
+        pk=(f"ph {'−' if sign > 0 else '+'} {inner}", lambda v: ph_or_pk(v, "pk")))
+
+
+def _fraction(form: str) -> dict:
+    """Fraction of a monoprotic acid present as A⁻ or as HA."""
+    sign = 1 if form == "base" else -1
+    power = "10^( pk − ph )" if form == "base" else "10^( ph − pk )"
+    gap = "log( [ 1 | f ] − 1 )"
+    return _custom(
+        [_s("f", "fraction A⁻" if form == "base" else "fraction HA"), _PH, _PK],
+        f=(f"[ 1 | 1 + {power} ]", lambda v: 1 / (1 + 10 ** (sign * (v["pk"] - v["ph"])))),
+        ph=(f"pk {'−' if sign > 0 else '+'} {gap}", lambda v: v["pk"] - sign * math.log10(1 / v["f"] - 1)),
+        pk=(f"ph {'+' if sign > 0 else '−'} {gap}", lambda v: v["ph"] + sign * math.log10(1 / v["f"] - 1)))
+
+
+def _drift(added: str) -> dict:
+    """Buffer pH after adding strong acid or base, while some of both forms remains."""
+    sign = 1 if added == "base" else -1
+    up, down = ("+", "−") if added == "base" else ("−", "+")
+
+    def ratio(v):
+        return 10 ** (v["ph"] - v["pk"])
+
+    def logterm(v):
+        return math.log10((v["a"] + sign * v["add"]) / (v["ha"] - sign * v["add"]))
+
+    top, bottom = f"a {up} add", f"ha {down} add"
+    r = "10^( ph − pk )"
+    return dict(_custom(
+        [_PH, _PK, _s("a", "mol A⁻", "mol"), _s("ha", "mol HA", "mol"), _s("add", f"mol {added} added", "mol")],
+        ph=(f"pk + log( [ {top} | {bottom} ] )", lambda v: v["pk"] + logterm(v)),
+        pk=(f"ph − log( [ {top} | {bottom} ] )", lambda v: v["ph"] - logterm(v)),
+        add=((f"[ {r} × ha − a | 1 + {r} ]" if sign > 0 else f"[ a − {r} × ha | 1 + {r} ]"),
+             lambda v: sign * (ratio(v) * v["ha"] - v["a"]) / (1 + ratio(v))),
+        a=(f"{r} × ( {bottom} ) {down} add", lambda v: ratio(v) * (v["ha"] - sign * v["add"]) - sign * v["add"]),
+        ha=(f"[ {top} | {r} ] {up} add", lambda v: (v["a"] + sign * v["add"]) / ratio(v) + sign * v["add"])),
+        notes=["Only while some of both forms is left. If the buffer is used up, choose Any amount."])
+
+
+def _capacity_parts(v):
+    h, ka = 10 ** -v["ph"], 10 ** -v["pk"]
+    return h + KW / h, ka * h / (ka + h) ** 2
+
+
+_H, _KA = "10^( − ph )", "10^( − pk )"
+_SHARE = f"[ {_KA} × {_H} | ( {_KA} + {_H} ) ^ 2 ]"
+_ENDS = f"{_H} + [ Kw | {_H} ]"
+
+FORMULAS.update({
+    "strong_acid": _strong("acid", False), "strong_base": _strong("base", False),
+    "diluted_acid": _strong("acid", True), "diluted_base": _strong("base", True),
+    "weak_acid": _weak("acid"), "weak_base": _weak("base"),
+    "buffer_acid": _buffer_mass("acid"), "buffer_base": _buffer_mass("base"),
+    "alpha_base": _fraction("base"), "alpha_acid": _fraction("acid"),
+    "drift_base": _drift("base"), "drift_acid": _drift("acid"),
+    # pH and pKa each have two answers here, so only β and c can be solved for
+    "capacity": _custom(
+        [_s("beta", "β", "mol/(L·pH)"), _s("c", "total c", CONC), _PH, _PK],
+        beta=(f"2.303 × // ( {_ENDS} // + c × {_SHARE} )",
+              lambda v: math.log(10) * (_capacity_parts(v)[0] + v["c"] * _capacity_parts(v)[1])),
+        c=(f"[ [ beta | 2.303 ] − ( {_ENDS} ) | {_SHARE} ]",
+           lambda v: (v["beta"] / math.log(10) - _capacity_parts(v)[0]) / _capacity_parts(v)[1])),
+})
+
+
 def targets(formula: str) -> list[str]:
     """Slot keys that can be solved for."""
     spec = FORMULAS[formula]
@@ -1552,6 +1742,7 @@ class FormulaResult:
     steps: tuple[str, ...] = ()
     bad: dict = field(default_factory=dict)   # slot key -> "missing" or why it is invalid
     error: str = ""
+    work: tuple = ()  # formatted lines, see work_line
 
 
 def solve_formula(formula: str, target: str, raw: dict[str, tuple[str, str]]) -> FormulaResult:
@@ -1611,8 +1802,10 @@ def solve_formula(formula: str, target: str, raw: dict[str, tuple[str, str]]) ->
     value = (base - offset) / scale
 
     def written(write):
-        text = " ".join(write(t) if t in slots else t for t in layout(formula, target))
-        return text.replace("[", "(").replace("]", ")").replace("|", ") ÷ (")
+        swaps = {"[": "(", "]": ")", "|": ") ÷ ("}
+        text = " ".join(write(t) if t in slots else swaps.get(t, t)
+                        for t in layout(formula, target) if t != "//")
+        return text
 
     def number(key):
         x = f"{values[key]:.6g}"
@@ -1630,7 +1823,15 @@ def solve_formula(formula: str, target: str, raw: dict[str, tuple[str, str]]) ->
         steps.append(f"Conclusion: {spontaneity(known[energy])}")
     elif formula in ("nernst", "nernst_25", "e_and_k", "conc_cell"):
         steps.append(f"Conclusion: {spontaneity(-known['e'])}")
-    return FormulaResult(value, rounded, tuple(steps))
+    def tokens(write):
+        return [slot["symbol"], "=", *(write(t) if t in slots else t for t in layout(formula, target))]
+
+    work = [work_line("head", "Convert units"), *(work_line("text", line) for line in converted)] if converted else []
+    work += [work_line("head", "Formula"), work_line("eq", tokens(lambda k: slots[k]["symbol"])),
+             work_line("head", "Substitute"), work_line("eq", tokens(number)),
+             work_line("head", "Answer"), work_line("text", f"{slot['symbol']} = {value:.6g} {unit}".rstrip())]
+    work += [work_line("text", line) for line in steps if line.startswith(("To ", "Conclusion"))]
+    return FormulaResult(value, rounded, tuple(steps), work=tuple(work))
 
 
 _GAS_LAW = ("ideal_gas", "density", "osmotic", "kp_kc", "vdw")  # these use R in L·atm
@@ -1647,10 +1848,14 @@ def constants_used(formula: str) -> list[str]:
         "h": "h = 6.6261e-34 J·s, Planck constant",
         "c": "c = 2.9979e8 m/s, speed of light",
         "0.05916": "0.05916 V = 2.303·R·T/F at 25 °C",
+        "Kw": "Kw = 1.0e-14 at 25 °C, ion product of water",
+        "14": "14 = pKw at 25 °C",
+        "2.303": "2.303 = ln 10",
     }
     # calorimetry's c is a specific heat, which is a slot and never a printed token
     keys = {s["key"] for s in FORMULAS[formula]["slots"]}
     notes = [note for name, note in known.items() if name in words and name not in keys]
+    notes += FORMULAS[formula].get("notes", [])
     if formula in ("boiling", "freezing"):
         notes.append("K is filled in for water: Kb = 0.512, Kf = 1.86 °C·kg/mol")
     return notes
@@ -1664,3 +1869,164 @@ FORM_CONSTANTS = {
     ("pH drift after adding acid or base", "Drift"): "Kw = 1.0e-14 at 25 °C, ion product of water",
     ("Buffer capacity", "Capacity"): "Kw = 1.0e-14 at 25 °C, ion product of water",
 }
+
+
+# ---------- ICE table as filled in on paper ----------
+@dataclass(frozen=True)
+class IceColumn:
+    species: str
+    coefficient: int
+    sign: int        # -1 reactant, +1 product
+    in_k: bool       # solids and liquids are left out
+
+    @property
+    def change(self) -> str:
+        if not self.in_k:
+            return "—"
+        return ("−" if self.sign < 0 else "+") + (str(self.coefficient) if self.coefficient > 1 else "") + "x"
+
+
+def ice_columns(reactants: str, products: str) -> list[IceColumn]:
+    """One column per species of the balanced reaction."""
+    done = balance_equation(f"{reactants} -> {products}")
+    return [IceColumn(name, n, sign, not re.search(r"\((s|l)\)$", name))
+            for sign, side in ((-1, done.reactants), (1, done.products)) for n, name in side]
+
+
+@dataclass(frozen=True)
+class IceResult:
+    change: dict = field(default_factory=dict)
+    equilibrium: dict = field(default_factory=dict)
+    k: str = ""
+    steps: tuple[str, ...] = ()
+    work: tuple = ()    # formatted lines, see work_line
+    bad: tuple = ()     # ("I", species), ("E", species) or ("K", "")
+    error: str = ""
+
+
+def ice_problem(reactants: str, products: str, initial: dict[str, str],
+                equilibrium: dict[str, str], k: str = "") -> IceResult:
+    """Give K to find equilibrium values, or one equilibrium value to find K. Blank initial = 0."""
+    try:
+        columns = [c for c in ice_columns(reactants, products) if c.in_k]
+    except ValueError as exc:
+        return IceResult(error=str(exc))
+    bad = []
+
+    def read(text, tag):
+        if not text.strip():
+            return None
+        try:
+            value = float(text)
+            if math.isfinite(value) and value >= 0:
+                return value
+        except ValueError:
+            pass
+        bad.append(tag)
+        return None
+
+    start = {c.species: read(initial.get(c.species, ""), ("I", c.species)) or 0.0 for c in columns}
+    ends = {c.species: read(equilibrium.get(c.species, ""), ("E", c.species)) for c in columns}
+    known = {name: v for name, v in ends.items() if v is not None}
+    constant = read(k, ("K", ""))
+    if bad:
+        return IceResult(bad=tuple(bad), error="Use numbers of zero or more in the red boxes.")
+    if constant is not None and known:
+        return IceResult(error="Give K, or one equilibrium value to find K, not both.")
+    if constant is None and not known:
+        return IceResult(bad=(("K", ""),), error="Enter K, or one equilibrium concentration to find K.")
+    try:
+        if constant is None:
+            name, value = next(iter(known.items()))
+            nu = {c.species: c.sign * c.coefficient for c in columns}
+            x = (value - start[name]) / nu[name]
+            final = {s: start[s] + nu[s] * x for s in start}
+            if any(v <= 0 for v in final.values()):
+                raise ValueError("That equilibrium value would make a concentration zero or negative.")
+            if any(not math.isclose(final[s], v, rel_tol=0.01) for s, v in known.items()):
+                raise ValueError("The equilibrium values do not agree with the reaction's ratios.")
+            constant = math.prod(final[s] ** nu[s] for s in final)
+        equation = f"{reactants} -> {products}"
+        rows = ice_table(equation, start, constant)
+        given = ", ".join(f"{s}={v:.12g}" for s, v in start.items())
+        steps = _extra("ICE table", "ICE", {"eq": equation, "initial": given, "k": constant})[0]
+    except (ValueError, OverflowError, ZeroDivisionError) as exc:
+        return IceResult(error=str(exc))
+    nu = {c.species: c.sign * c.coefficient for c in columns}
+    first = next(iter(rows))
+    return IceResult({s: f"{c:+.5g}" for s, (_, c, _) in rows.items()},
+                     {s: f"{e:.5g}" for s, (_, _, e) in rows.items()}, f"{constant:.5g}", tuple(steps),
+                     ice_work(nu, start, constant, rows[first][1] / nu[first], rows))
+
+
+def work_line(kind: str, value) -> tuple:
+    """("head", text), ("text", text) or ("eq", tokens). Tokens use "[ top | bottom ]" for fractions."""
+    return kind, value.split() if kind == "eq" and isinstance(value, str) else value
+
+
+def ice_work(nu: dict[str, int], start: dict, k: float, x: float, rows: dict) -> tuple:
+    def expression(term):
+        def side(sign):
+            parts = [term(s) + {1: "", 2: "²", 3: "³"}.get(abs(n), f"^{abs(n)}")
+                     for s, n in nu.items() if n * sign > 0]
+            return " × ".join(parts).split() or ["1"]
+        return ["[", *side(1), "|", *side(-1), "]"]
+
+    def change(s):
+        amount = "x" if abs(nu[s]) == 1 else f"{abs(nu[s])}x"
+        return f"({_n(start[s])}{'+' if nu[s] > 0 else '−'}{amount})"
+
+    work = [work_line("head", "Equilibrium expression"),
+            work_line("eq", ["K", "=", *expression(lambda s: f"[{s}]")]),
+            work_line("eq", [_n(k), "=", *expression(change)])]
+    exact = ice_quadratic(nu, start, k)
+    if exact and exact[0]:
+        a, b, c, roots = exact
+        sa, sb, sc = (f"({_n(v)})" for v in (a, b, c))
+        work += [work_line("head", "Rearrange to a x² + b x + c = 0"),
+                 work_line("text", f"{_n(a)}x² + {sb}x + {sc} = 0"),
+                 work_line("head", "Quadratic formula"),
+                 work_line("eq", "x = [ −b ± √( b² − 4ac ) | 2a ]"),
+                 work_line("eq", ["x", "=", "[", f"−{sb}", "±", f"√( {sb}² − 4{sa}{sc} )", "|", f"2{sa}", "]"]),
+                 work_line("text", "Roots: " + " or ".join(f"x = {_n(r)}" for r in roots)),
+                 work_line("text", f"x = {_n(x)} is the one that keeps every concentration positive.")]
+    elif exact:
+        work += [work_line("head", "The x² terms cancel"),
+                 work_line("text", f"({_n(exact[1])})x + ({_n(exact[2])}) = 0, so x = {_n(x)}")]
+    else:
+        work += [work_line("head", "Solve for x"),
+                 work_line("text", f"This is higher than quadratic, so it is solved numerically: x = {_n(x)}")]
+    return (*work, work_line("head", "Check"),
+            work_line("eq", [*expression(lambda s: _n(rows[s][2])), "=", _n(k)]))
+
+
+# ---------- solubility card ----------
+def ksp_card(salt: str) -> str:
+    """Register (once) the fraction card for one salt and return its FORMULAS key."""
+    cation, m, anion, n = salt_ions(salt)
+    key = f"ksp:{salt}"
+    mm = molar_mass(formula=salt)
+    one = lambda side: "" if side == 1 else f" ^ {side}"
+    times = lambda count, s: s if count == 1 else f"{count} × {s}"
+    left = lambda s: f"( cc + {times(m, s)} ){one(m)}"
+    right = lambda s: f"( ca + {times(n, s)} ){one(n)}"
+
+    def common(v, mine, other, count, other_count):
+        result = (v["ksp"] / (v[other] + other_count * v["s"]) ** other_count) ** (1 / count) - count * v["s"]
+        if result < -1e-9:
+            raise ValueError("No common-ion concentration gives that.")
+        return max(0.0, result)
+
+    root = lambda side: "" if side == 1 else f" ^( [ 1 | {side} ] )"
+    spec = _custom(
+        [_s("s", "s", {"M": (1, 0), "g/L": (1 / mm, 0)}), _s("ksp", "Ksp"),
+         _s("cc", f"[{cation}]₀", "M", True, True, "0"), _s("ca", f"[{anion}]₀", "M", True, True, "0")],
+        s=(f"find 𝑠 so that // {left('𝑠')} × {right('𝑠')} // = ksp",
+           lambda v: molar_solubility(v["ksp"], m, n, v["cc"], v["ca"])),
+        ksp=(f"{left('s')} × {right('s')}",
+             lambda v: (v["cc"] + m * v["s"]) ** m * (v["ca"] + n * v["s"]) ** n),
+        cc=(f"( [ ksp | {right('s')} ] ){root(m)} − {m} × s", lambda v: common(v, "cc", "ca", m, n)),
+        ca=(f"( [ ksp | {left('s')} ] ){root(n)} − {n} × s", lambda v: common(v, "ca", "cc", n, m)))
+    spec["note"] = f"{salt}(s) ⇌ {m if m > 1 else ''} {cation} + {n if n > 1 else ''} {anion}".replace("  ", " ")
+    FORMULAS[key] = spec
+    return key
