@@ -10,6 +10,7 @@ from tkinter import filedialog
 from rdkit import Chem
 
 from engines import stereochemistry
+from engines.groups import ADD_MENU, TEMPLATES
 from ui.theme import CHIP, ELEMENTS, LABEL, canvas_image
 
 PURPLE, GOLD, CARD, EDGE, INK = "#4b2e83", "#e8d3a2", "#f5f2fb", "#a996d1", "#1f2933"
@@ -49,37 +50,6 @@ def canonical(smiles):
 
 
 GROUP_BY_KEY = {canonical(k): v for k, v in GROUP_SMILES.items()}
-
-# Groups you can stamp onto the ring. Each atom is (element, along the bond, across it[, charge]),
-# in bond lengths; the first atom bonds to the atom you click.
-S = 0.87
-TEMPLATES = {
-    "CH₃": ([("C", 1, 0)], []),
-    "CH₂CH₃": ([("C", 1, 0), ("C", 1.5, S)], [(0, 1, 1)]),
-    "CH(CH₃)₂": ([("C", 1, 0), ("C", 1.5, S), ("C", 1.5, -S)], [(0, 1, 1), (0, 2, 1)]),
-    "C(CH₃)₃": ([("C", 1, 0), ("C", 1.5, S), ("C", 1.5, -S), ("C", 2, 0)],
-                [(0, 1, 1), (0, 2, 1), (0, 3, 1)]),
-    "OH": ([("O", 1, 0)], []), "NH₂": ([("N", 1, 0)], []), "SH": ([("S", 1, 0)], []),
-    "F": ([("F", 1, 0)], []), "Cl": ([("Cl", 1, 0)], []), "Br": ([("Br", 1, 0)], []),
-    "I": ([("I", 1, 0)], []),
-    "COOH": ([("C", 1, 0), ("O", 1.5, S), ("O", 1.5, -S)], [(0, 1, 2), (0, 2, 1)]),
-    "COOCH₃": ([("C", 1, 0), ("O", 1.5, S), ("O", 1.5, -S), ("C", 2.5, -S)],
-               [(0, 1, 2), (0, 2, 1), (2, 3, 1)]),
-    "CHO": ([("C", 1, 0), ("O", 1.5, S)], [(0, 1, 2)]),
-    "COCH₃": ([("C", 1, 0), ("O", 1.5, S), ("C", 1.5, -S)], [(0, 1, 2), (0, 2, 1)]),
-    "CONH₂": ([("C", 1, 0), ("O", 1.5, S), ("N", 1.5, -S)], [(0, 1, 2), (0, 2, 1)]),
-    "NO₂": ([("N", 1, 0, 1), ("O", 1.5, S), ("O", 1.5, -S, -1)], [(0, 1, 2), (0, 2, 1)]),
-    "CN": ([("C", 1, 0), ("N", 2, 0)], [(0, 1, 3)]),
-    "CF₃": ([("C", 1, 0), ("F", 1.5, S), ("F", 1.5, -S), ("F", 2, 0)],
-            [(0, 1, 1), (0, 2, 1), (0, 3, 1)]),
-    "OCH₃": ([("O", 1, 0), ("C", 1.5, S)], [(0, 1, 1)]),
-    "CH₂OH": ([("C", 1, 0), ("O", 1.5, S)], [(0, 1, 1)]),
-    "C₆H₅": ([("C", 1, 0), ("C", 1.5, S), ("C", 2.5, S), ("C", 3, 0), ("C", 2.5, -S),
-              ("C", 1.5, -S)], [(0, 1, 2), (1, 2, 1), (2, 3, 2), (3, 4, 1), (4, 5, 2), (5, 0, 1)]),
-}
-# the common groups offered by the Add button (alkyls and plain atoms have their own tools)
-ADD_MENU = ["OH", "NH₂", "COOH", "COOCH₃", "CHO", "COCH₃", "CONH₂", "NO₂", "CN", "CF₃",
-            "OCH₃", "CH₂OH", "C₆H₅"]
 
 # practice-problem rings; ring corners 0-5 run clockwise from the left, as drawn on screen
 EXAMPLES = {

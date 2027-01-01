@@ -3,9 +3,12 @@ import tkinter as tk
 
 from engines import calc_engine as ce
 from engines import phpka
+from ui.panels.chem_calculators import BG
+from ui.panels.pka_inspector import PkaInspector
 from ui.panels.chem_calculators import (CALCULATORS, CARDS, CONC, VOL, ChemCalculatorsPanel, F, Form,
                                        g)
 from ui.panels.titration import TitrationView
+from ui.theme import BAR, HOVER, INK
 
 
 def hh(pk, ion, top, bottom):
@@ -118,20 +121,81 @@ class AcidBasePanel(ChemCalculatorsPanel):
     title, catalog = "Acids and bases", CATALOG
     cards = {**CARDS, **{(name, form): formula for name, form, formula, _ in CARD_FORMS}}
 
-    def __init__(self, parent):
+    def __init__(self, parent, source=None):
+        """source: the 2D editor to mirror in the pKa inspector (optional)."""
         super().__init__(parent)
-        self.titration = None
-        self.switch = tk.Button(self, text="Titration curve", command=self.toggle_titration, relief=tk.FLAT)
-        self.switch.grid(row=0, column=0, columnspan=2, sticky="e", padx=8)
+        self.source = source
+        self.titration = self.inspector = None
+        self.build_tabs()
+
+    def build_tabs(self):
+        """One row under the title: the calculator groups, then the inspectors and the curve.
+        It sits outside the scrolled page, so it stays put whichever view is open."""
+        for widget in self.grid_slaves(row=1):  # move the page down to make room
+            widget.grid(row=2)
+        self.rowconfigure(1, weight=0)
+        self.rowconfigure(2, weight=1)
+        for old in self.tabs.values():
+            old.grid_remove()
+        bar = tk.Frame(self, bg=BG, padx=8, pady=4)
+        bar.grid(row=1, column=0, columnspan=2, sticky="ew")
+        self.tab = tk.StringVar(self, self.category.get())
+        entries = [(name, name, lambda n=name: self.open_calculators(n)) for name in self.catalog] + [
+            ("pka", "pKa inspector", self.toggle_inspector),
+            ("pkb", "pKb inspector", self.toggle_pkb_inspector),
+            ("eq", "Equilibrium", self.toggle_equilibrium),
+            ("titration", "Titration curve", self.toggle_titration)]
+        self.tabs = {}
+        for column, (key, text, command) in enumerate(entries):
+            button = tk.Radiobutton(bar, text=text, value=key, variable=self.tab, command=command,
+                                    indicatoron=False, relief=tk.FLAT, bg=BAR, fg=INK,
+                                    selectcolor=HOVER, activebackground=HOVER, pady=4)
+            button.grid(row=0, column=column, sticky="ew", padx=1)
+            bar.columnconfigure(column, weight=1)
+            self.tabs[key] = button
+        self.inspect_switch, self.pkb_switch = self.tabs["pka"], self.tabs["pkb"]
+        self.switch = self.tabs["titration"]
+
+    def open_calculators(self, name):
+        changed = name != self.category.get()
+        self.category.set(name)
+        self.show_view(None)
+        if changed:
+            self.show_category()
+
+    def showing(self, view):
+        return view is not None and bool(view.winfo_manager())
+
+    def show_view(self, name):
+        """Show "titration", "pka", "pkb", "eq" or (None) the calculators."""
+        if name == "titration" and self.titration is None:
+            self.titration = TitrationView(self)
+        if name in ("pka", "pkb", "eq"):
+            if self.inspector is None:
+                self.inspector = PkaInspector(self, self.source, name)
+            self.inspector.set_mode(name)
+        for view, active in ((self.titration, name == "titration"), (self.inspector, name in ("pka", "pkb", "eq"))):
+            if active:
+                view.grid(row=2, column=0, columnspan=2, sticky="nsew")
+                view.tkraise()
+            elif view is not None:
+                view.grid_remove()
+        self.tab.set(name or self.category.get())
+        widen = getattr(self.source, "widen_side", None)
+        if widen:  # the inspector gets a bigger share of the window
+            widen(name in ("pka", "pkb", "eq"))
 
     def toggle_titration(self):
         """Swap between the calculators and the titration graph."""
-        if self.titration and self.titration.winfo_manager():
-            self.titration.grid_remove()
-            self.switch.config(text="Titration curve")
-            return
-        if self.titration is None:
-            self.titration = TitrationView(self)
-        self.titration.grid(row=1, column=0, columnspan=2, sticky="nsew")
-        self.titration.tkraise()
-        self.switch.config(text="Back to calculators")
+        self.show_view(None if self.showing(self.titration) else "titration")
+
+    def toggle_inspector(self, mode="pka"):
+        """Swap between the calculators and the live pKa (or pKb) inspector."""
+        same = self.showing(self.inspector) and self.inspector.mode == mode
+        self.show_view(None if same else mode)
+
+    def toggle_equilibrium(self):
+        self.toggle_inspector("eq")
+
+    def toggle_pkb_inspector(self):
+        self.toggle_inspector("pkb")

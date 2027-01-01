@@ -36,6 +36,7 @@ from ui.theme import UI_FONT
 from ui.theme import PRESETS
 from ui.theme import canvas_image
 from ui.editor2d import Editor2DBase, Editor2DTools, Editor2DStudio
+from ui.editor_extras import Editor2DExtras
 from ui.viewer3d import Viewer3DBase, Viewer3DTools, Viewer3DStudio, turn
 
 
@@ -51,6 +52,8 @@ class MolSketcher(Editor2DBase, Viewer3DBase):
         self.selected = self.hover = self.job = self.mol3d = None
         self.element = "C"
         self.undo_stack, self.redo_stack = [], []
+        self.listeners = []  # told about every edit to the drawing
+        self.split_before_widening = None
         self.rot = np.eye(3)
         self.zoom = 1.0
         self.drag = (0, 0)
@@ -247,7 +250,17 @@ class MolSketcher(Editor2DBase, Viewer3DBase):
         self.selected = self.hover = self.sel_bond = None
         self.changed()
 
+    def subscribe(self, callback):
+        """Call callback() after every edit; returns a function that stops it."""
+        self.listeners.append(callback)
+        return lambda: callback in self.listeners and self.listeners.remove(callback)
+
     def changed(self):
+        for callback in list(self.listeners):
+            try:
+                callback()
+            except Exception as exc:  # a side panel must never break the editor
+                print("Drawing listener failed:", exc)
         self.draw_2d()
         if self.job:
             self.root.after_cancel(self.job)
@@ -333,7 +346,7 @@ class Sketcher(MolSketcher, Editor2DTools, Viewer3DTools):
         return mol
 
 
-class Studio(Sketcher, Editor2DStudio, Viewer3DStudio):
+class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
     def __init__(self, root):
         self.style = tk.StringVar(root, "Ball & stick")
         self.axis = tk.StringVar(root, "Y")
@@ -359,6 +372,8 @@ class Studio(Sketcher, Editor2DStudio, Viewer3DStudio):
         self.c2d.bind("<Button-5>", lambda _e: self.set_zoom(1 / 1.1))
 
     # ---------- layout ----------
+        self.setup_extras()
+
     def icon_button(self, parent, spec, command, tip, size=34):
         """Square button with an icon drawn on a 24 x 24 grid."""
         base = parent.cget("bg")
@@ -482,6 +497,9 @@ class Studio(Sketcher, Editor2DStudio, Viewer3DStudio):
         actions = (
             ("l 4 9 16 9 20 13 20 18; l 9 4 4 9 9 14", self.undo, "Undo"),
             ("l 20 9 8 9 4 13 4 18; l 15 4 20 9 15 14", self.redo, "Redo"),
+            ("p 9 8 20 8 20 21 9 21; l 15 4 4 4 4 17", self.copy_selection, "Copy the selection (Ctrl+C)"),
+            ("p 5 5 19 5 19 21 5 21; p 9 2 15 2 15 7 9 7; l 8 12 16 12; l 8 16 16 16", self.paste,
+             "Paste at the last mouse position (Ctrl+V)"),
             ("l 6 7 8 21 16 21 18 7; l 3 7 21 7; l 9 7 9 3 15 3 15 7", self.clear, "Clear"),
             ("l 4 20 15 9; l 18 2 18 8; l 15 5 21 5", self.optimize_2d, "Tidy the 2D structure"),
             ("p 12 2 21 7 21 17 12 22 3 17 3 7; l 3 7 12 12 21 7; l 12 12 12 22",
@@ -620,6 +638,8 @@ class Studio(Sketcher, Editor2DStudio, Viewer3DStudio):
             b.pack(pady=2, padx=2)
             self.el_buttons[el] = b
             self.add_tip(b, f"Draw with {el}")
+        self.icon_button(atoms, "l 12 13 12 5; l 12 13 5 18; l 12 13 19 18; d 9 2 15 8; d 2 15 8 21; d 16 15 22 21",
+                         self.group_menu, "Add a functional group", 30).pack(pady=(3, 0))
         self.ptable_icon(atoms, self.periodic_table, "Open the element picker").pack(pady=(3, 0))
         atoms.place(in_=self.c2d, relx=1.0, x=-8, y=8, anchor="ne")
 
@@ -783,9 +803,21 @@ class Studio(Sketcher, Editor2DStudio, Viewer3DStudio):
                 self.right_half.grid()
             else:
                 self.side_panels()[name].grid(row=0, column=1, sticky="nsew", padx=(2, 0))
+            panel = self.acid_panel
+            self.widen_side(name == "acid" and panel.showing(panel.inspector), apply=False)
             self.apply_split()
         if self.window_selected in self.side_panels() and self.window_selected != name:
             self.select_window("2d")
+
+    def widen_side(self, wide, apply=True):
+        """Give the right-hand side more room, or put the divider back where it was."""
+        if wide and self.split_before_widening is None:
+            self.split_before_widening = self.split_fraction
+            self.split_fraction = min(self.split_fraction, 0.37)
+        elif not wide and self.split_before_widening is not None:
+            self.split_fraction, self.split_before_widening = self.split_before_widening, None
+        if apply:
+            self.apply_split()
 
     def toggle_3d(self):
         self.show_side(None if self.right_half.winfo_manager() else "3d")
@@ -797,7 +829,7 @@ class Studio(Sketcher, Editor2DStudio, Viewer3DStudio):
             return
         if frame is None:
             cls = {"calc": ChemCalculatorsPanel, "acid": AcidBasePanel}[name]
-            extra = {"open_acid_base": self.toggle_acid_base} if name == "calc" else {}
+            extra = {"open_acid_base": self.toggle_acid_base} if name == "calc" else {"source": self}
             setattr(self, name + "_panel", cls(self.right_half.master, **extra))
         self.show_side(name)
 
