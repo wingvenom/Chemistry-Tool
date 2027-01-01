@@ -4,6 +4,7 @@ from tkinter import ttk
 
 from engines import calc_engine as ce
 from engines.calc_engine import CONC, ENERGY, ENTROPY, LENGTH, MASS, PRES, TEMP, TIME, VOL
+from ui.panels.widgets import FractionEq, Segmented
 from ui.theme import BAR, CARD, EDGE, HOVER, INK, PURPLE, UI_FONT
 
 def F(key, label, kind="num", units=None, optional=False, choices=None):
@@ -308,11 +309,14 @@ def kp_kc(v):
     return f"Kc = {g(ce.kc_from_kp(v['kp'], v['dn'], v['t']))}"
 
 
-def q_vs_k(v):
-    q = ce.reaction_quotient(v["eq"], pairs(v["conc"]))
+def verdict(q, k):
     words = {"equilibrium": "is at equilibrium", "forward": "shifts right (toward products)",
              "reverse": "shifts left (toward reactants)"}
-    return f"Q = {g(q)}\nReaction {words[ce.reaction_direction(q, v['k'])]}"
+    return f"Q = {g(q)}\nReaction {words[ce.reaction_direction(q, k)]}"
+
+
+def q_vs_k(v):
+    return verdict(ce.reaction_quotient(v["eq"], pairs(v["conc"])), v["k"])
 
 
 def delta_h(v):
@@ -433,8 +437,10 @@ CALCULATORS = {
                  F("s", "Solubility", units=["M", "g/L"])], ksp, {"salt": "CaF2", "s": "2.1e-4"})],
         "Kp and Kc": [Form("Kp/Kc", "Kp = Kc·(RT)^Δn", [F("kp", "Kp"), F("kc", "Kc"),
             F("dn", "Δn (moles of gas)"), TT], kp_kc, {"kc": "0.5", "dn": "-2", "t": "500"}, ["kp", "kc"])],
-        "Q vs K": [Form("Direction", "compare Q with K", [EQ, F("conc", "Concentrations, M", "text"),
-            F("k", "K")], q_vs_k, {"eq": ("H2(g) + I2(g)", "HI(g)"), "conc": "H2=1, I2=1, HI=2", "k": "49"})],
+        "Q vs K": [Form("From concentrations", "compare Q with K", [EQ, F("conc", "Concentrations, M", "text"),
+            F("k", "K")], q_vs_k, {"eq": ("H2(g) + I2(g)", "HI(g)"), "conc": "H2=1, I2=1, HI=2", "k": "49"}),
+            Form("Enter Q", "compare Q with K", [F("q", "Q (no units)"), F("k", "K (no units)")],
+                 lambda v: verdict(v["q"], v["k"]), {"q": "4", "k": "49"})],
         "van 't Hoff": [Form("van 't Hoff", "ln(K2/K1) = (ΔH/R)(1/T1 − 1/T2)", [F("k1", "K1"),
             F("t1", "T1", units=TEMP), F("k2", "K2"), F("t2", "T2", units=TEMP), F("dh", "ΔH", units=ENERGY)],
             two_point("k1", "k2", "dh", ("K2", "", "ΔH")),
@@ -510,7 +516,10 @@ CALCULATORS = {
             Form("Exponential", "k = A·e^(−Ea/RT)", [F("k", "k (same units as A)"), F("a", "A (same units as k)"),
                  F("ea", "Ea", units=ENERGY), T], arr_exp,
                  {"a": "1e13", "ea": "75", "t": "300"}, ["k", "a", "ea", "t"]),
-            Form("Linearized", "ln k = −(Ea/R)(1/T) + ln A", [F("data", "T (K):k ; ...", "text")],
+            Form("Linearized", "ln k = −(Ea/R)(1/T) + ln A", [F("k", "k"), F("a", "A"),
+                 F("ea", "Ea", units=ENERGY), T], arr_exp, {"a": "1e13", "ea": "75", "t": "300"},
+                 ["k", "a", "ea", "t"]),
+            Form("Fit from data", "ln k = −(Ea/R)(1/T) + ln A", [F("data", "T (K):k ; ...", "text")],
                  arr_line, {"data": "300:0.001; 310:0.002; 320:0.0039"}),
             Form("Two temperatures", "ln(k2/k1) = (Ea/R)(1/T1 − 1/T2)", [F("k1", "k1 (same units as k2)"),
                  F("t1", "T1", units=TEMP), F("k2", "k2 (same units as k1)"), F("t2", "T2", units=TEMP),
@@ -562,8 +571,8 @@ CALCULATORS = {
 }
 
 
-def run(form, raw, target=None):
-    """raw: {key: (text, unit)}. Returns (answer or None, {bad key: why})."""
+def parse(form, raw, target=None):
+    """Text inputs to base-unit values. Returns (values, {bad key: why})."""
     values, bad = {"_target": target}, {}
     for f in form["fields"]:
         key = f["key"]
@@ -585,7 +594,36 @@ def run(form, raw, target=None):
         if missing and not f["optional"]:
             bad[key] = "is missing"
         values[key + "_unit"] = unit
+    return values, bad
+
+
+def run(form, raw, target=None):
+    """raw: {key: (text, unit)}. Returns (answer or None, {bad key: why})."""
+    values, bad = parse(form, raw, target)
     return (None, bad) if bad else (form["solve"](values), bad)
+
+
+def givens(form, raw, values):
+    """One line per input, showing any unit conversion."""
+    lines = []
+    for f in form["fields"]:
+        text, unit = raw.get(f["key"], ("", ""))
+        if f["key"] == values["_target"] or not any(text):
+            continue
+        shown = " → ".join(text) if f["kind"] == "eq" else f"{text} {unit}".strip()
+        if isinstance(f["units"], dict) and unit != next(iter(f["units"])):
+            shown += f" = {g(values[f['key']])} {next(iter(f['units']))}"
+        lines.append(f"{f['label']}: {shown}")
+    return tuple(lines)
+
+
+def solve_with_work(calc, form, raw, target=None):
+    """Returns (ce.CalcResult or None, {bad key: why})."""
+    values, bad = parse(form, raw, target)
+    if bad:
+        return None, bad
+    answer = form["solve"](values)
+    return ce.explain(calc, form["name"], values, answer, givens(form, raw, values)), bad
 
 
 def example_raw(form):
@@ -617,6 +655,41 @@ def example_text(form):
 BG, OK, BAD, BAD_BG = "#ffffff", EDGE, "#d11f1f", "#ffe3e3"
 
 
+# (calculator, form) -> fraction card. Anything not listed keeps its list of boxes.
+CARDS = {("Solution prep", "Weigh a solid"): "solution_prep", ("Dilution", "Dilution"): "dilution",
+         ("Beer-Lambert", "Beer-Lambert"): "beer_lambert", ("Molarity and molality", "Molarity"): "molarity",
+         ("Molarity and molality", "Molality"): "molality",
+         ("Limiting reagent and yield", "From two yields"): "percent_yield",
+         ("Ideal gas", "Ideal gas"): "ideal_gas", ("Combined gas law", "Combined"): "combined_gas",
+         ("Graham's law", "Effusion"): "graham", ("Gas density and molar mass", "Density"): "density",
+         ("Kp and Kc", "Kp/Kc"): "kp_kc", ("van 't Hoff", "van 't Hoff"): "vant_hoff",
+         ("Clausius-Clapeyron", "Two point"): "clausius", ("Calorimetry", "q = mcΔT"): "calorimetry",
+         ("ΔH and ΔU", "ΔH = ΔU + ΔnRT"): "delta_h", ("ΔH and ΔU", "First law"): "first_law",
+         ("Gibbs free energy", "ΔH and ΔS"): "gibbs_hs",
+         ("Gibbs free energy", "Equilibrium constant"): "gibbs_k",
+         ("Gibbs free energy", "Non-standard"): "gibbs_q",
+         ("Colligative properties", "Boiling point"): "boiling",
+         ("Colligative properties", "Freezing point"): "freezing",
+         ("Colligative properties", "Osmotic pressure"): "osmotic",
+         ("Colligative properties", "Vapor pressure"): "vapor",
+         ("Nernst", "Nernst"): "nernst", ("Nernst", "25 °C shortcut"): "nernst_25",
+         ("ΔG° and E°", "ΔG = −nFE"): "dg_cell", ("E° and K", "E and K"): "e_and_k",
+         ("Concentration cell", "Concentration cell"): "conc_cell",
+         ("Rate law", "Use the rate law"): "rate", ("Real gas (van der Waals)", "van der Waals"): "vdw",
+         ("Arrhenius", "Exponential"): "arrhenius", ("Arrhenius", "Linearized"): "arrhenius_line",
+         ("Arrhenius", "Two temperatures"): "arrhenius_two",
+         ("Half-life", "First order"): "half_first", ("Half-life", "Zero order"): "half_zero",
+         ("Half-life", "Second order"): "half_second",
+         ("Integrated rate law", "Zero order"): "zero_order",
+         ("Integrated rate law", "First order"): "first_order",
+         ("Integrated rate law", "Second order"): "second_order",
+         ("Enzyme kinetics", "Michaelis-Menten"): "michaelis",
+         ("Photon energy", "E = hν"): "planck", ("Photon energy", "E = hc/λ"): "photon",
+         ("Photon energy", "c = λν"): "wave", ("Retention factor", "Rf"): "rf",
+         ("Henderson-Hasselbalch", "pH (acid buffer)"): "ph",
+         ("Henderson-Hasselbalch", "pOH (base buffer)"): "poh"}
+
+
 class ChemCalculatorsPanel(tk.Frame):
     title, catalog = "Chemistry calculators", CALCULATORS
 
@@ -642,7 +715,6 @@ class ChemCalculatorsPanel(tk.Frame):
         def resize(e):
             view.itemconfig(window, width=e.width)
             self.example.config(wraplength=max(200, e.width - 50))
-            self.equation.config(wraplength=max(200, e.width - 50))
 
         view.bind("<Configure>", resize)
         wheel = lambda e: view.yview_scroll(-1 if e.num == 4 or e.delta > 0 else 1, "units")
@@ -674,29 +746,52 @@ class ChemCalculatorsPanel(tk.Frame):
             self.link = tk.Button(top, text="pH, buffers and titration →", command=open_acid_base,
                                   relief=tk.FLAT, bg=CARD, fg=PURPLE)
             self.link.grid(row=len(self.tabs) + 1, column=0, columnspan=3, sticky="e")
-        self.equation = tk.Label(body, bg=CARD, fg=PURPLE, font=("Helvetica", 15, "bold"), pady=8)
+        self.equation = FractionEq(body, bg=CARD, fg=PURPLE)
         self.equation.grid(sticky="ew", pady=6)
+        self.constant = tk.Label(body, bg=BG, fg=INK, wraplength=480)
+        self.constant.grid(sticky="ew")
         picks = tk.Frame(body, bg=BG)
         picks.grid(sticky="ew")
         picks.columnconfigure((1, 3), weight=1)
         self.form_label = tk.Label(picks, text="Equation", bg=BG)
         self.form_label.grid(row=0, column=0)
-        self.form_box = box(picks, [], self.show_form, row=0, column=1)
+        self.form_box = Segmented(picks, command=self.show_form)
+        self.form_box.grid(row=0, column=1, sticky="ew", padx=4)
         self.target_label = tk.Label(picks, text="Solve for", bg=BG)
         self.target_label.grid(row=0, column=2, padx=(8, 0))
         self.target_box = box(picks, [], self.show_fields, row=0, column=3)
         self.example = tk.Label(body, bg="#fff8e1", justify=tk.LEFT, anchor="w", padx=8, pady=5)
         self.example.grid(sticky="ew", pady=6)
+        tk.Button(body, text="Load example", command=self.load_example, relief=tk.FLAT,
+                  bg=CARD, fg=PURPLE).grid(sticky="e")
         self.form = tk.Frame(body, bg=BG)
         self.form.grid(sticky="ew")
         self.form.columnconfigure(1, weight=1)
         tk.Button(body, text="Calculate", command=self.calculate, bg=PURPLE, fg="white",
                   activebackground=EDGE, relief=tk.FLAT, font=("Helvetica", 11, "bold"),
                   padx=18, pady=3).grid(sticky="e", pady=6)
-        self.output = tk.Text(body, height=6, width=20, wrap=tk.WORD, font=UI_FONT, bg=CARD,
+        summary = tk.Frame(body, bg=CARD)
+        summary.grid(sticky="ew")
+        summary.columnconfigure(0, weight=1)
+        self.answer = tk.Label(summary, bg=CARD, fg=PURPLE, font=("Helvetica", 12, "bold"),
+                               justify=tk.LEFT, anchor="w", wraplength=420, padx=8, pady=5)
+        self.answer.grid(row=0, column=0, sticky="ew")
+        tk.Button(summary, text="Copy", command=self.copy_answer, relief=tk.FLAT, bg=BAR,
+                  fg=INK).grid(row=0, column=1, sticky="ne", padx=4, pady=4)
+        self.table = ttk.Treeview(body, show="headings", height=3)
+        self.table.grid(sticky="ew", pady=4)
+        work = tk.Frame(body, bg=BG)
+        work.grid(sticky="ew")
+        work.columnconfigure(0, weight=1)
+        self.output = tk.Text(work, height=8, width=20, wrap=tk.WORD, font=UI_FONT, bg=CARD,
                               relief=tk.FLAT, padx=8, pady=6, highlightthickness=1,
                               highlightbackground=EDGE, state=tk.DISABLED)
-        self.output.grid(sticky="ew")
+        self.output.grid(row=0, column=0, sticky="ew")
+        scroll = ttk.Scrollbar(work, orient=tk.VERTICAL, command=self.output.yview)
+        scroll.grid(row=0, column=1, sticky="ns")
+        self.output.config(yscrollcommand=scroll.set)
+        self.output.bind("<Button-1>", lambda _e: self.output.focus_set())  # so text can be copied
+        self.body, self.card, self.hidden = body, None, []
         self.category.set(next(iter(self.catalog)))
         self.show_category()
 
@@ -709,15 +804,42 @@ class ChemCalculatorsPanel(tk.Frame):
         self.choice.current(0)
         self.show_calculator()
 
+    def show_card(self):
+        """Swap the plain inputs for a fraction card when this calculator has one."""
+        if self.card:
+            self.card.destroy()
+            self.card = None
+        for widget in self.hidden:
+            widget.grid()
+        self.hidden = []
+        formula = CARDS.get((self.choice.get(), self.current["name"]))
+        if not formula:
+            return
+        from ui.widgets.fraction_card import FractionCard
+        self.hidden = self.body.grid_slaves()[:]
+        top = min(self.hidden, key=lambda w: int(w.grid_info()["row"]))
+        self.hidden.remove(top)  # the category tabs and dropdown stay
+        if len(self.forms) > 1:  # so does the equation selector, without "solve for"
+            self.hidden.remove(self.form_box.master)
+            self.target_label.grid_remove()
+            self.target_box.grid_remove()
+        for widget in self.hidden:
+            widget.grid_remove()
+        self.card = FractionCard(self.body, formula)
+        self.card.grid(row=20, sticky="ew", pady=6)
+
     def show_calculator(self):
         self.forms = self.catalog[self.category.get()][self.choice.get()]
-        self.form_box.config(values=[f["name"] for f in self.forms])
+        self.form_box.set_values([f["name"] for f in self.forms])
         self.form_box.current(0)
         for widget in (self.form_label, self.form_box):
             widget.grid() if len(self.forms) > 1 else widget.grid_remove()
         self.show_form()
 
     def show_form(self):
+        for widget in self.hidden:
+            widget.grid()
+        self.hidden = []
         self.current = self.forms[self.form_box.current()]
         targets = self.current["targets"]
         for widget in (self.target_label, self.target_box):
@@ -726,9 +848,13 @@ class ChemCalculatorsPanel(tk.Frame):
             names = {f["key"]: f["label"] for f in self.current["fields"]}
             self.target_box.config(values=[names[t] for t in targets])
             self.target_box.current(0)
-        self.equation.config(text=self.current["equation"])
+        self.equation.set(self.current["equation"])
+        note = ce.FORM_CONSTANTS.get((self.choice.get(), self.current["name"]), "")
+        self.constant.config(text=note)
+        self.constant.grid() if note else self.constant.grid_remove()
         self.example.config(text=example_text(self.current))
         self.show_fields()
+        self.show_card()
 
     def target(self):
         targets = self.current["targets"]
@@ -761,7 +887,10 @@ class ChemCalculatorsPanel(tk.Frame):
                 continue
             tk.Label(self.form, text=f["label"], bg=BG, anchor="w").grid(row=row, column=0, sticky="w")
             unit = None
-            if f["kind"] == "choice":
+            if f["kind"] == "choice" and len(f["choices"]) <= 4:
+                widget = Segmented(self.form, f["choices"])
+                widget.grid(row=row, column=1, columnspan=2, sticky="ew", padx=(8, 0), pady=2)
+            elif f["kind"] == "choice":
                 widget = ttk.Combobox(self.form, values=f["choices"], state="readonly", font=UI_FONT)
                 widget.current(0)
                 widget.grid(row=row, column=1, columnspan=2, sticky="ew", padx=(8, 0), pady=2)
@@ -784,7 +913,7 @@ class ChemCalculatorsPanel(tk.Frame):
                 if isinstance(w, tk.Entry) and not isinstance(w, ttk.Entry):
                     w.config(bg=BG, highlightbackground=OK)
         try:
-            answer, bad = run(self.current, raw, self.target())
+            result, bad = solve_with_work(self.choice.get(), self.current, raw, self.target())
         except (ValueError, ZeroDivisionError, OverflowError) as exc:
             self.show(f"⚠ {exc}", BAD)
             return
@@ -797,10 +926,45 @@ class ChemCalculatorsPanel(tk.Frame):
             names = {f["key"]: f["label"] for f in self.current["fields"]}
             self.show("\n".join(f"⚠ {names[k]} {why}." for k, why in bad.items()), BAD)
         else:
-            self.show(answer)
+            tag = result.meta.get("tag")
+            self.show("\n".join(result.steps), answer=result.answer + (f"\n({tag})" if tag else ""),
+                      table=result.table)
 
-    def show(self, text, colour="#1f2933"):
+    def show(self, text, colour="#1f2933", answer="", table=()):
+        self.answer.config(text=answer)
+        self.answer.master.grid() if answer else self.answer.master.grid_remove()
+        self.table.delete(*self.table.get_children())
+        if table:
+            self.table.config(columns=table[0], height=len(table) - 1)
+            for name in table[0]:
+                self.table.heading(name, text=name)
+                self.table.column(name, width=80, anchor="center")
+            for row in table[1:]:
+                self.table.insert("", tk.END, values=row)
+            self.table.grid()
+        else:
+            self.table.grid_remove()
         self.output.config(state=tk.NORMAL, fg=colour)
         self.output.delete("1.0", tk.END)
         self.output.insert("1.0", text)
         self.output.config(state=tk.DISABLED)
+
+    def copy_answer(self):
+        self.clipboard_clear()
+        self.clipboard_append(self.answer.cget("text"))
+
+    def load_example(self):
+        """Fill the boxes with the worked example shown above them."""
+        for key, (text, unit) in example_raw(self.current).items():
+            if key not in self.inputs:
+                continue
+            widgets, unit_box = self.inputs[key]
+            for widget, value in zip(widgets, text if isinstance(text, tuple) else (text,)):
+                if isinstance(widget, (ttk.Combobox, Segmented)):
+                    widget.set(value)
+                else:
+                    widget.delete(0, tk.END)
+                    widget.insert(0, value)
+                    widget.config(bg=BG, highlightbackground=OK)
+            if unit_box:
+                unit_box.set(unit)

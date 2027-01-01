@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 from functools import reduce
 
@@ -1027,3 +1027,640 @@ def internal_energy_from_enthalpy(dh: float, dn: float, t: float) -> float:
 def first_law(q: float, w: float) -> float:
     """ΔU = q + w, with w the work done on the system."""
     return q + w
+
+
+# ---------- worked solutions ----------
+@dataclass(frozen=True)
+class CalcResult:
+    answer: str
+    steps: tuple[str, ...]
+    table: tuple[tuple[str, ...], ...] = ()  # first row is the header
+    meta: dict = field(default_factory=dict)
+
+
+def _n(x) -> str:
+    return f"{x:.5g}" if isinstance(x, (int, float)) else str(x)
+
+
+def spontaneity(dg: float) -> str:
+    if abs(dg) < 1e-9:
+        return "at equilibrium"
+    return "spontaneous" if dg < 0 else "nonspontaneous"
+
+
+# (calculator, form) -> the formula with {input} slots. An unknown keeps its symbol.
+TEMPLATES = {
+    ("Equation balancer", "Balance"): "{eq}: choose coefficients so every element and the charge match",
+    ("Net ionic equation", "Net ionic"): "{eq}: split soluble strong electrolytes, cancel spectators",
+    ("Empirical formula", "From composition"): "{data} ({basis}): moles = amount ÷ atomic mass",
+    ("Mole ratios", "Mole ratios"): "{amount} {amount_unit} {known} × coefficient ratio from {eq}",
+    ("Limiting reagent and yield", "From a reaction"): "{eq} with {amounts} ({amounts_unit})",
+    ("Limiting reagent and yield", "From two yields"): "% yield = {actual} ÷ {theory} × 100",
+    ("Molar mass and moles", "Molar mass"): "M of {substance} = sum of atomic masses",
+    ("Molarity and molality", "Molarity"): "{c} = {n} mol ÷ {v} L",
+    ("Molarity and molality", "Molality"): "{c} = {n} mol ÷ {kg} kg",
+    ("Dilution", "Dilution"): "{c1} × {v1} = {c2} × {v2}",
+    ("Solution prep", "Weigh a solid"): "mass = {c} M × {v} L × {mm} g/mol ÷ {purity}",
+    ("Buffer prep", "Weigh both forms"): "[base]/[acid] = 10^({ph} − {pka}); total = {c} M × {v} L",
+    ("Serial dilution", "Serial dilution"): "Cₙ = {c} M ÷ {factor}ⁿ, n = 1 to {steps}; {v} L per tube",
+    ("Ideal gas", "Ideal gas"): "{p} × {v} = {n} × 0.082057 × {t}",
+    ("Combined gas law", "Combined"): "{p1} × {v1} ÷ {t1} = {p2} × {v2} ÷ {t2}",
+    ("Partial pressure", "Dalton"): "P(i) = n(i) ÷ n total × {p} atm, moles: {moles}",
+    ("Graham's law", "Effusion"): "{r1} ÷ {r2} = √({m2} ÷ {m1})",
+    ("Gas density and molar mass", "Density"): "{M} = {d} × 0.082057 × {T} ÷ {p}",
+    ("Real gas (van der Waals)", "van der Waals"): "({p} + a·{n}²/{v}²)({v} − {n}·b) = {n} × 0.082057 × {t}, {gas}",
+    ("ICE table", "ICE"): "K = {k} for {eq}; initial {initial}",
+    ("Solubility (Ksp)", "Find solubility"): "Ksp = {ksp} for {salt}; common {ion} = {common} M",
+    ("Solubility (Ksp)", "Find Ksp"): "{salt} with solubility {s} {s_unit}",
+    ("Kp and Kc", "Kp/Kc"): "{kp} = {kc} × (0.082057 × {t})^{dn}",
+    ("Q vs K", "From concentrations"): "Q from {conc} for {eq}; K = {k}",
+    ("Q vs K", "Enter Q"): "compare Q = {q} with K = {k}",
+    ("van 't Hoff", "van 't Hoff"): "ln({k2} ÷ {k1}) = ({dh} kJ/mol ÷ R)(1/{t1} − 1/{t2})",
+    ("Clausius-Clapeyron", "Two point"): "ln({p2} ÷ {p1}) = ({dh} kJ/mol ÷ R)(1/{t1} − 1/{t2})",
+    ("Calorimetry", "q = mcΔT"): "{q} = {m} g × {c} × {dt} °C",
+    ("ΔH and ΔU", "ΔH = ΔU + ΔnRT"): "{dh} = {du} + {dn} × 0.0083145 × {t}",
+    ("ΔH and ΔU", "First law"): "ΔU = {q} + {w}",
+    ("Gibbs free energy", "ΔH and ΔS"): "ΔG° = {dh} kJ/mol − {t} K × {ds} J/(mol·K) ÷ 1000",
+    ("Gibbs free energy", "Equilibrium constant"): "{dg} = −0.0083145 × {t} × ln({k})",
+    ("Gibbs free energy", "Non-standard"): "ΔG = {dg} + 0.0083145 × {t} × ln({q})",
+    ("Colligative properties", "Boiling point"): "ΔTb = {i} × {kc} × {m}",
+    ("Colligative properties", "Freezing point"): "ΔTf = {i} × {kc} × {m}",
+    ("Colligative properties", "Osmotic pressure"): "Π = {i} × {c} × 0.082057 × {t}",
+    ("Colligative properties", "Vapor pressure"): "P = {a} ÷ ({a} + {b}) × {p0} atm",
+    ("Nernst", "Nernst"): "E = {e0} − (8.3145 × {t}) ÷ ({n} × 96485) × ln({q})",
+    ("Nernst", "25 °C shortcut"): "E = {e0} − (0.05916 ÷ {n}) × log({q})",
+    ("ΔG° and E°", "ΔG = −nFE"): "{dg} kJ/mol = −{n} × 96485 × {e} V ÷ 1000",
+    ("E° and K", "E and K"): "{e} = (8.3145 × {t}) ÷ ({n} × 96485) × ln({k})",
+    ("Concentration cell", "Concentration cell"): "E = −(8.3145 × {t}) ÷ ({n} × 96485) × ln({low} ÷ {high})",
+    ("Rate law", "Use the rate law"): "{rate} = {k} × {a}^{m} × {b}^{n}",
+    ("Rate law", "Orders from experiments"): "fit ln(rate) = ln k + m·ln[A] + ... to {data}",
+    ("Arrhenius", "Exponential"): "{k} = {a} × e^(−{ea} kJ/mol ÷ (R × {t}))",
+    ("Arrhenius", "Linearized"): "ln({k}) = −({ea} kJ/mol ÷ R)(1/{t}) + ln({a})",
+    ("Arrhenius", "Fit from data"): "fit ln k against 1/T for {data}",
+    ("Arrhenius", "Two temperatures"): "ln({k2} ÷ {k1}) = ({ea} kJ/mol ÷ R)(1/{t1} − 1/{t2})",
+    ("Half-life", "First order"): "t½ = ln 2 ÷ {k}; [A] = {a0} × e^(−{k} × {time})",
+    ("Half-life", "Zero order"): "t½ = {a0} ÷ (2 × {k}); [A] = {a0} − {k} × {time}",
+    ("Half-life", "Second order"): "t½ = 1 ÷ ({k} × {a0}); 1/[A] = 1/{a0} + {k} × {time}",
+    ("Integrated rate law", "Zero order"): "{at} = {a0} − {k} × {t}",
+    ("Integrated rate law", "First order"): "ln({at}) = ln({a0}) − {k} × {t}",
+    ("Integrated rate law", "Second order"): "1/{at} = 1/{a0} + {k} × {t}",
+    ("Enzyme kinetics", "Michaelis-Menten"): "{v} = {vmax} × {s} ÷ ({km} + {s})",
+    ("Enzyme kinetics", "Lineweaver-Burk"): "fit 1/v against 1/[S] for {data}",
+    ("Degrees of unsaturation", "DoU"): "DoU of {f} = (2C + 2 + N − H − X + charge) ÷ 2",
+    ("Bond polarity", "Polarity"): "ΔEN = |EN({e1}) − EN({e2})|",
+    ("Dipole (rough estimate)", "Dipole"): "Gasteiger charges on a 3D model of {s}, then μ = Σ q·r",
+    ("Photon energy", "E = hν"): "{e} = 6.6261e-34 × {f}",
+    ("Photon energy", "E = hc/λ"): "{e} = 6.6261e-34 × 2.9979e8 ÷ {w}",
+    ("Photon energy", "c = λν"): "2.9979e8 = {w} × {f}",
+    ("Retention factor", "Rf"): "{rf} = {spot} ÷ {front}",
+    ("Beer-Lambert", "Beer-Lambert"): "{a} = {e} × {l} × {c}",
+}
+_DEFAULTS = {"i": "1", "purity": "1", "common": "0", "time": "t"}
+_SYMBOLS = {"kc": "K(water)", "ea": "Ea", "dh": "ΔH", "du": "ΔU", "dg": "ΔG°", "a0": "[A]₀", "at": "[A]t"}
+
+
+def _extra(calc: str, form: str, v: dict) -> tuple[list[str], tuple, dict]:
+    """Working specific to one calculator: (steps, table, meta)."""
+    steps, table, meta = [], (), {}
+    eq = v.get("eq")
+    if calc == "Equation balancer":
+        done = balance_equation(eq)
+        for label, side in (("Left", done.reactants), ("Right", done.products)):
+            atoms: dict[str, int] = {}
+            for coeff, species in side:
+                for el, num in parse_formula(species)[0].items():
+                    atoms[el] = atoms.get(el, 0) + coeff * num
+            steps.append(f"{label} atoms: " + ", ".join(f"{el} {num}" for el, num in atoms.items()))
+    elif calc == "Molar mass and moles" and v["type"] == "Formula":
+        counts = parse_formula(v["substance"])[0]
+        steps = [f"{el}: {num} × {_n(_TABLE.GetAtomicWeight(el))} g/mol" for el, num in counts.items()]
+    elif calc == "Empirical formula":
+        pairs = [p.split("=") for p in v["data"].split(",") if p.strip()]
+        moles = {el.strip(): float(x) / _TABLE.GetAtomicWeight(el.strip()) for el, x in pairs}
+        low = min(moles.values())
+        steps = [f"{el}: {_n(m)} mol, ratio {_n(m / low)}" for el, m in moles.items()]
+    elif form == "From a reaction" or calc == "Mole ratios":
+        coeffs = balance_equation(eq)
+        steps = [f"Balanced: {coeffs.text}"]
+        if calc != "Mole ratios":
+            for item in filter(str.strip, v["amounts"].split(",")):
+                name, value = (x.strip() for x in item.split("="))
+                n = float(value) / (molar_mass(formula=name) if v["amounts_unit"] == "g" else 1)
+                c = next(c for c, s in coeffs.reactants if s == name)
+                steps.append(f"{name}: {_n(n)} mol ÷ {c} = {_n(n / c)} (smallest limits)")
+    elif calc == "ICE table":
+        initial = {k.strip(): float(x) for k, x in
+                   (p.split("=") for p in v["initial"].split(",") if p.strip())}
+        rows = ice_table(eq, initial, v["k"])
+        table = (("Species", "I (M)", "C (M)", "E (M)"),
+                 *((s, _n(i), _n(c), _n(e)) for s, (i, c, e) in rows.items()))
+        done = balance_equation(eq)
+        nu = {name: -c for c, name in done.reactants} | {name: c for c, name in done.products}
+
+        def expression(term):
+            def side(sign):
+                parts = [term(s) + (f"^{abs(nu[s])}" if abs(nu[s]) > 1 else "")
+                         for s in rows if nu[s] * sign > 0]
+                return " × ".join(parts) or "1"
+            return f"({side(1)}) ÷ ({side(-1)})"
+
+        first = next(iter(rows))
+        x = rows[first][1] / nu[first]
+        steps = [f"Balanced: {done.text}", "K = " + expression(lambda s: f"[{s}]"),
+                 "In terms of x: K = " + expression(
+                     lambda s: f"({_n(rows[s][0])} {'+' if nu[s] > 0 else '−'} {abs(nu[s])}x)"),
+                 f"Solving {_n(v['k'])} = that expression gives x = {_n(x)} M",
+                 "Check: " + expression(lambda s: _n(rows[s][2])) + f" = {_n(v['k'])}"]
+    elif calc == "Serial dilution":
+        table = (("Tube", "M", "Transfer (mL)", "Diluent (mL)"),
+                 *((str(s.tube), _n(s.concentration), _n(s.transfer * 1000), _n(s.diluent * 1000))
+                   for s in serial_dilution(v["c"], v["factor"], v["steps"], v["v"])))
+    elif calc == "Solubility (Ksp)":
+        cation, m, anion, n = salt_ions(v["salt"])
+        steps = [f"{v['salt']}(s) ⇌ {m} {cation} + {n} {anion}", f"Ksp = [{cation}]^{m} × [{anion}]^{n}",
+                 f"With molar solubility s: [{cation}] = {m}s, [{anion}] = {n}s (plus any common ion)"]
+    elif calc == "Q vs K":
+        if form == "Enter Q":
+            q = v["q"]
+        else:
+            conc = {k.strip(): float(x) for k, x in (p.split("=") for p in v["conc"].split(",") if p.strip())}
+            q = reaction_quotient(eq, conc)
+        way = reaction_direction(q, v["k"])
+        meta["tag"] = {"equilibrium": "at equilibrium", "forward": "shifts right",
+                       "reverse": "shifts left"}[way]
+        steps = [f"Q = {_n(q)}, K = {_n(v['k'])}: {meta['tag']}"]
+    elif calc == "Gibbs free energy":
+        if form == "ΔH and ΔS":
+            dg = gibbs(v["t"], dh=v["dh"], ds=v["ds"])["dG_standard"]
+        elif form == "Non-standard":
+            dg = gibbs(v["t"], dg_standard=v["dg"], q=v["q"])["dG"]
+        else:
+            dg = v["dg"] if v["dg"] is not None else gibbs(v["t"], k=v["k"])["dG_standard"]
+        meta["tag"] = spontaneity(dg)
+    elif calc == "Nernst":
+        e = (nernst_25(v["e0"], v["n"], v["q"]) if form != "Nernst"
+             else nernst(v["e0"], v["n"], v["q"], v["t"]))
+        meta["tag"] = spontaneity(-e)  # a positive cell potential is spontaneous
+    return steps, table, meta
+
+
+def explain(calc: str, form: str, values: dict, answer: str, given: tuple[str, ...] = ()) -> CalcResult:
+    """Wrap an answer with its working: givens, formula with numbers, detail, result.
+
+    `values` holds the inputs in base units, with None for the unknown or a blank optional.
+    """
+    slots = {k: _n(val) if val is not None else _DEFAULTS.get(k, _SYMBOLS.get(k, k))
+             for k, val in values.items()}
+    steps = [f"Given: {line}" for line in given]
+    template = TEMPLATES.get((calc, form))
+    if template:
+        steps.append("Substitute: " + template.format_map(slots))
+    target = values.get("_target")
+    if target:
+        steps.append(f"Solve for {_SYMBOLS.get(target, target)}")
+    extra, table, meta = _extra(calc, form, values)
+    steps += extra + [f"Result: {line}" for line in answer.split("\n") if line]
+    if "tag" in meta:
+        steps.append(f"Conclusion: {meta['tag']}")
+    return CalcResult(answer, tuple(steps), table, meta)
+
+
+# ---------- fraction formula cards ----------
+GRAMS = {"g": (1, 0), "mg": (1e-3, 0), "kg": (1000, 0)}
+DENSITY = {"g/L": (1, 0), "g/mL": (1000, 0), "g/cm³": (1000, 0), "kg/m³": (1, 0)}
+
+
+def _u(name: str) -> dict:
+    return {name: (1, 0)}
+
+
+def _s(key, symbol, units="", signed=False, exact=False, default=""):
+    """One box. units: a unit name or a unit map whose first entry is the base unit."""
+    return {"key": key, "symbol": symbol, "units": _u(units) if isinstance(units, str) else units,
+            "signed": signed, "exact": exact, "default": default}
+
+
+def _power(slots, powers, constant=1.0, top="", under=""):
+    """Product(value ** power) == constant, all powers +1 or -1. top/under show the constant."""
+    return {"slots": slots, "powers": dict(zip((s["key"] for s in slots), powers)),
+            "constant": constant, "top": top, "under": under}
+
+
+# Layout tokens: slot keys become boxes, "[ a | b ]" is a fraction, anything else is printed.
+def _custom(slots, **forms):
+    """forms: target=(layout, function of the other values in base units)."""
+    return {"slots": slots, "forms": forms}
+
+
+_ln, _exp = math.log, math.exp
+_T = _s("t", "T", TEMP)
+_T12 = [_s("t1", "T1", TEMP), _s("t2", "T2", TEMP)]
+_N = _s("n", "n (e⁻)", exact=True)
+
+
+def _two_point(a, b, h, names):
+    """ln(b/a) = (h/R)(1/t1 - 1/t2), h in kJ/mol."""
+    return _custom([_s(a, names[0], names[3]), _s(b, names[1], names[3]), _s(h, names[2], ENERGY, True), *_T12], **{
+        b: (f"{a} × e^( [ {h} × 1000 | R ] × ( [ 1 | t1 ] − [ 1 | t2 ] ) )",
+            lambda v: v[a] * _exp(v[h] * 1000 / R_J * (1 / v["t1"] - 1 / v["t2"]))),
+        h: (f"[ R × ln( [ {b} | {a} ] ) | ( [ 1 | t1 ] − [ 1 | t2 ] ) × 1000 ]",
+            lambda v: R_J * _ln(v[b] / v[a]) / (1 / v["t1"] - 1 / v["t2"]) / 1000),
+        "t2": (f"[ 1 | [ 1 | t1 ] − [ R × ln( [ {b} | {a} ] ) | {h} × 1000 ] ]",
+               lambda v: 1 / (1 / v["t1"] - R_J * _ln(v[b] / v[a]) / (v[h] * 1000))),
+        a: (f"{b} × e^( [ {h} × 1000 | R ] × ( [ 1 | t2 ] − [ 1 | t1 ] ) )",
+            lambda v: v[b] * _exp(v[h] * 1000 / R_J * (1 / v["t2"] - 1 / v["t1"]))),
+        "t1": (f"[ 1 | [ 1 | t2 ] + [ R × ln( [ {b} | {a} ] ) | {h} × 1000 ] ]",
+               lambda v: 1 / (1 / v["t2"] + R_J * _ln(v[b] / v[a]) / (v[h] * 1000)))})
+
+
+def _acid_base(ph, pk, top, bottom):
+    return _custom([_s("ph", ph, signed=True), _s("pk", pk, signed=True), _s("a", top, CONC), _s("b", bottom, CONC)],
+                   ph=("pk + log( [ a | b ] )", lambda v: v["pk"] + math.log10(v["a"] / v["b"])),
+                   pk=("ph − log( [ a | b ] )", lambda v: v["ph"] - math.log10(v["a"] / v["b"])),
+                   a=("b × 10^( ph − pk )", lambda v: v["b"] * 10 ** (v["ph"] - v["pk"])),
+                   b=("[ a | 10^( ph − pk ) ]", lambda v: v["a"] / 10 ** (v["ph"] - v["pk"])))
+
+
+def _colligative(symbol, constant_name, default):
+    return _power([_s("dt", symbol, "°C"), _s("i", "i", exact=True, default="1"),
+                   _s("k", constant_name, "°C·kg/mol", default=default), _s("m", "molality", "mol/kg")], [-1, 1, 1, 1])
+
+
+_Q = [_s("e", "E", "V", True), _s("e0", "E°", "V", True), _N, _s("q", "Q"), _T]
+_RATE_UNIT = {"s⁻¹": (1, 0), "min⁻¹": (1 / 60, 0), "h⁻¹": (1 / 3600, 0)}
+
+FORMULAS = {
+    "solution_prep": _power([_s("mass", "mass", GRAMS), _s("c", "M", CONC), _s("v", "V", VOL),
+                             _s("mm", "molar mass", "g/mol"),
+                             _s("purity", "purity", {"fraction": (1, 0), "%": (0.01, 0)}, default="1")],
+                            [-1, 1, 1, 1, -1]),
+    "dilution": _power([_s("v1", "V1", VOL), _s("c1", "C1", CONC), _s("c2", "C2", CONC), _s("v2", "V2", VOL)],
+                       [1, 1, -1, -1]),
+    "beer_lambert": _power([_s("a", "A"), _s("e", "ε", "L/(mol·cm)"), _s("l", "l", {"cm": (1, 0), "mm": (0.1, 0)}),
+                            _s("c", "c", CONC)], [-1, 1, 1, 1]),
+    "molarity": _power([_s("c", "M", CONC), _s("n", "n", "mol"), _s("v", "V", VOL)], [1, -1, 1]),
+    "molality": _power([_s("c", "molality", "mol/kg"), _s("n", "n", "mol"), _s("kg", "solvent", MASS)], [1, -1, 1]),
+    "percent_yield": _power([_s("p", "% yield", "%"), _s("a", "actual", GRAMS), _s("th", "theoretical", GRAMS)],
+                            [1, -1, 1], 100, top="100"),
+    "ideal_gas": _power([_s("p", "P", PRES), _s("v", "V", VOL), _s("n", "n", "mol"), _T], [1, 1, -1, -1], R, top="R"),
+    "combined_gas": _power([_s("p2", "P2", PRES), _s("p1", "P1", PRES), _s("v1", "V1", VOL), _s("t1", "T1", TEMP),
+                            _s("v2", "V2", VOL), _s("t2", "T2", TEMP)], [-1, 1, 1, -1, -1, 1]),
+    "density": _power([_s("mm", "molar mass", "g/mol"), _s("d", "density", DENSITY), _T, _s("p", "P", PRES)],
+                      [1, -1, -1, 1], R, top="R"),
+    "calorimetry": _power([_s("q", "q", "J", True), _s("m", "mass", "g"), _s("c", "c", "J/(g·°C)"),
+                           _s("dt", "ΔT", "°C", True)], [1, -1, -1, -1]),
+    "osmotic": _power([_s("pi", "Π", PRES), _s("i", "i", exact=True, default="1"), _s("c", "M", CONC), _T],
+                      [-1, 1, 1, 1], 1 / R, top="R"),
+    "boiling": _colligative("ΔTb", "Kb", "0.512"),
+    "freezing": _colligative("ΔTf", "Kf", "1.86"),
+    "dg_cell": _power([_s("dg", "ΔG° (kJ/mol)", "kJ/mol", True), _N, _s("e", "E°", "V", True)], [1, -1, -1],
+                      -FARADAY / 1000, top="(−F)", under="1000"),
+    "planck": _power([_s("e", "E", "J"), _s("f", "ν", "Hz")], [1, -1], H, top="h"),
+    "photon": _power([_s("e", "E", "J"), _s("w", "λ", LENGTH)], [1, 1], H * C_LIGHT, top="h × c"),
+    "wave": _power([_s("w", "λ", LENGTH), _s("f", "ν", "Hz")], [1, 1], C_LIGHT, top="c"),
+    "rf": _power([_s("rf", "Rf"), _s("spot", "spot", "cm"), _s("front", "solvent", "cm")], [1, -1, 1]),
+    "half_first": _power([_s("th", "t½", TIME), _s("k", "k", _RATE_UNIT)], [1, 1], math.log(2), top="ln 2"),
+    "half_zero": _power([_s("th", "t½", TIME), _s("k", "k (M/s)", "M/s"), _s("a0", "[A]₀", CONC)], [1, 1, -1], 0.5,
+                        under="2"),
+    "half_second": _power([_s("th", "t½", TIME), _s("k", "k", "M⁻¹·s⁻¹"), _s("a0", "[A]₀", CONC)], [1, 1, 1]),
+    "graham": _custom(
+        [_s("r1", "rate1"), _s("r2", "rate2"), _s("m1", "M1", "g/mol"), _s("m2", "M2", "g/mol")],
+        r1=("r2 × √( [ m2 | m1 ] )", lambda v: v["r2"] * math.sqrt(v["m2"] / v["m1"])),
+        r2=("r1 × √( [ m1 | m2 ] )", lambda v: v["r1"] * math.sqrt(v["m1"] / v["m2"])),
+        m1=("m2 × ( [ r2 | r1 ] )²", lambda v: v["m2"] * (v["r2"] / v["r1"]) ** 2),
+        m2=("m1 × ( [ r1 | r2 ] )²", lambda v: v["m1"] * (v["r1"] / v["r2"]) ** 2)),
+    "gibbs_hs": _custom(
+        [_s("dg", "ΔG°", ENERGY, True), _s("dh", "ΔH°", ENERGY, True), _T, _s("ds", "ΔS°", ENTROPY, True)],
+        dg=("dh − [ t × ds | 1000 ]", lambda v: v["dh"] - v["t"] * v["ds"] / 1000),
+        dh=("dg + [ t × ds | 1000 ]", lambda v: v["dg"] + v["t"] * v["ds"] / 1000),
+        t=("[ ( dh − dg ) × 1000 | ds ]", lambda v: (v["dh"] - v["dg"]) * 1000 / v["ds"]),
+        ds=("[ ( dh − dg ) × 1000 | t ]", lambda v: (v["dh"] - v["dg"]) * 1000 / v["t"])),
+    "gibbs_k": _custom(
+        [_s("dg", "ΔG°", ENERGY, True), _T, _s("k", "K")],
+        dg=("[ −R × t × ln( k ) | 1000 ]", lambda v: -R_J * v["t"] * _ln(v["k"]) / 1000),
+        k=("e^( [ − dg × 1000 | R × t ] )", lambda v: _exp(-v["dg"] * 1000 / (R_J * v["t"]))),
+        t=("[ − dg × 1000 | R × ln( k ) ]", lambda v: -v["dg"] * 1000 / (R_J * _ln(v["k"])))),
+    "gibbs_q": _custom(
+        [_s("g", "ΔG", ENERGY, True), _s("dg", "ΔG°", ENERGY, True), _T, _s("q", "Q")],
+        g=("dg + [ R × t × ln( q ) | 1000 ]", lambda v: v["dg"] + R_J * v["t"] * _ln(v["q"]) / 1000),
+        dg=("g − [ R × t × ln( q ) | 1000 ]", lambda v: v["g"] - R_J * v["t"] * _ln(v["q"]) / 1000),
+        q=("e^( [ ( g − dg ) × 1000 | R × t ] )", lambda v: _exp((v["g"] - v["dg"]) * 1000 / (R_J * v["t"]))),
+        t=("[ ( g − dg ) × 1000 | R × ln( q ) ]", lambda v: (v["g"] - v["dg"]) * 1000 / (R_J * _ln(v["q"])))),
+    "kp_kc": _custom(
+        [_s("kp", "Kp"), _s("kc", "Kc"), _T, _s("dn", "Δn", signed=True, exact=True)],
+        kp=("kc × ( R × t ) ^ dn", lambda v: v["kc"] * (R * v["t"]) ** v["dn"]),
+        kc=("[ kp | ( R × t ) ^ dn ]", lambda v: v["kp"] / (R * v["t"]) ** v["dn"]),
+        t=("[ ( [ kp | kc ] ) ^( [ 1 | dn ] ) | R ]", lambda v: (v["kp"] / v["kc"]) ** (1 / v["dn"]) / R),
+        dn=("[ ln( [ kp | kc ] ) | ln( R × t ) ]", lambda v: _ln(v["kp"] / v["kc"]) / _ln(R * v["t"]))),
+    "nernst": _custom(
+        _Q, e=("e0 − [ R × t | n × F ] × ln( q )", lambda v: v["e0"] - R_J * v["t"] / (v["n"] * FARADAY) * _ln(v["q"])),
+        e0=("e + [ R × t | n × F ] × ln( q )", lambda v: v["e"] + R_J * v["t"] / (v["n"] * FARADAY) * _ln(v["q"])),
+        q=("e^( [ ( e0 − e ) × n × F | R × t ] )",
+           lambda v: _exp((v["e0"] - v["e"]) * v["n"] * FARADAY / (R_J * v["t"]))),
+        t=("[ ( e0 − e ) × n × F | R × ln( q ) ]",
+           lambda v: (v["e0"] - v["e"]) * v["n"] * FARADAY / (R_J * _ln(v["q"]))),
+        n=("[ R × t × ln( q ) | ( e0 − e ) × F ]",
+           lambda v: R_J * v["t"] * _ln(v["q"]) / ((v["e0"] - v["e"]) * FARADAY))),
+    "nernst_25": _custom(
+        _Q[:4], e=("e0 − [ 0.05916 | n ] × log( q )", lambda v: v["e0"] - LOG_SLOPE / v["n"] * math.log10(v["q"])),
+        e0=("e + [ 0.05916 | n ] × log( q )", lambda v: v["e"] + LOG_SLOPE / v["n"] * math.log10(v["q"])),
+        q=("10^( [ ( e0 − e ) × n | 0.05916 ] )", lambda v: 10 ** ((v["e0"] - v["e"]) * v["n"] / LOG_SLOPE)),
+        n=("[ 0.05916 × log( q ) | e0 − e ]", lambda v: LOG_SLOPE * math.log10(v["q"]) / (v["e0"] - v["e"]))),
+    "e_and_k": _custom(
+        [_s("e", "E°", "V", True), _N, _s("k", "K"), _T],
+        e=("[ R × t | n × F ] × ln( k )", lambda v: R_J * v["t"] / (v["n"] * FARADAY) * _ln(v["k"])),
+        k=("e^( [ n × F × e | R × t ] )", lambda v: _exp(v["n"] * FARADAY * v["e"] / (R_J * v["t"]))),
+        t=("[ n × F × e | R × ln( k ) ]", lambda v: v["n"] * FARADAY * v["e"] / (R_J * _ln(v["k"]))),
+        n=("[ R × t × ln( k ) | F × e ]", lambda v: R_J * v["t"] * _ln(v["k"]) / (FARADAY * v["e"]))),
+    "conc_cell": _custom(
+        [_s("e", "E", "V", True), _N, _s("hi", "high", CONC), _s("lo", "low", CONC), _T],
+        e=("[ R × t | n × F ] × ln( [ hi | lo ] )",
+           lambda v: R_J * v["t"] / (v["n"] * FARADAY) * _ln(v["hi"] / v["lo"])),
+        lo=("[ hi | e^( [ e × n × F | R × t ] ) ]",
+            lambda v: v["hi"] / _exp(v["e"] * v["n"] * FARADAY / (R_J * v["t"]))),
+        hi=("lo × e^( [ e × n × F | R × t ] )",
+            lambda v: v["lo"] * _exp(v["e"] * v["n"] * FARADAY / (R_J * v["t"]))),
+        t=("[ e × n × F | R × ln( [ hi | lo ] ) ]",
+           lambda v: v["e"] * v["n"] * FARADAY / (R_J * _ln(v["hi"] / v["lo"]))),
+        n=("[ R × t × ln( [ hi | lo ] ) | e × F ]",
+           lambda v: R_J * v["t"] * _ln(v["hi"] / v["lo"]) / (v["e"] * FARADAY))),
+    "vapor": _custom(
+        [_s("p", "P", PRES), _s("a", "solvent", "mol"), _s("b", "solute", "mol"), _s("p0", "P°", PRES)],
+        p=("[ a | a + b ] × p0", lambda v: v["a"] / (v["a"] + v["b"]) * v["p0"]),
+        p0=("p × [ a + b | a ]", lambda v: v["p"] * (v["a"] + v["b"]) / v["a"]),
+        b=("a × ( [ p0 | p ] − 1 )", lambda v: v["a"] * (v["p0"] / v["p"] - 1)),
+        a=("[ p × b | p0 − p ]", lambda v: v["p"] * v["b"] / (v["p0"] - v["p"]))),
+    "vant_hoff": _two_point("k1", "k2", "dh", ("K1", "K2", "ΔH", "")),
+    "clausius": _two_point("p1", "p2", "dh", ("P1", "P2", "ΔHvap", "atm")),
+    "arrhenius_two": _two_point("k1", "k2", "ea", ("k1", "k2", "Ea", "")),
+    "arrhenius": _custom(
+        [_s("k", "k"), _s("a", "A"), _s("ea", "Ea", ENERGY, True), _T],
+        k=("a × e^( − [ ea × 1000 | R × t ] )", lambda v: v["a"] * _exp(-v["ea"] * 1000 / (R_J * v["t"]))),
+        a=("k × e^( [ ea × 1000 | R × t ] )", lambda v: v["k"] * _exp(v["ea"] * 1000 / (R_J * v["t"]))),
+        ea=("[ R × t × ln( [ a | k ] ) | 1000 ]", lambda v: R_J * v["t"] * _ln(v["a"] / v["k"]) / 1000),
+        t=("[ ea × 1000 | R × ln( [ a | k ] ) ]", lambda v: v["ea"] * 1000 / (R_J * _ln(v["a"] / v["k"])))),
+    "arrhenius_line": dict(_custom(
+        [_s("k", "k"), _s("a", "A"), _s("ea", "Ea", ENERGY, True), _T],
+        k=("− [ ea × 1000 | R ] × [ 1 | t ] + ln( a )",
+           lambda v: _exp(-v["ea"] * 1000 / (R_J * v["t"]) + _ln(v["a"]))),
+        a=("ln( k ) + [ ea × 1000 | R ] × [ 1 | t ]",
+           lambda v: _exp(_ln(v["k"]) + v["ea"] * 1000 / (R_J * v["t"]))),
+        ea=("[ R × t × ( ln( a ) − ln( k ) ) | 1000 ]", lambda v: R_J * v["t"] * _ln(v["a"] / v["k"]) / 1000),
+        t=("[ ea × 1000 | R × ( ln( a ) − ln( k ) ) ]", lambda v: v["ea"] * 1000 / (R_J * _ln(v["a"] / v["k"])))),
+        wrap=("k", "a")),  # these are shown as ln( ) on the left
+    "delta_h": _custom(
+        [_s("dh", "ΔH", "kJ", True), _s("du", "ΔU", "kJ", True), _s("dn", "Δn", "mol", True, True), _T],
+        dh=("du + [ dn × R × t | 1000 ]", lambda v: v["du"] + v["dn"] * R_J * v["t"] / 1000),
+        du=("dh − [ dn × R × t | 1000 ]", lambda v: v["dh"] - v["dn"] * R_J * v["t"] / 1000),
+        dn=("[ ( dh − du ) × 1000 | R × t ]", lambda v: (v["dh"] - v["du"]) * 1000 / (R_J * v["t"])),
+        t=("[ ( dh − du ) × 1000 | R × dn ]", lambda v: (v["dh"] - v["du"]) * 1000 / (R_J * v["dn"]))),
+    "first_law": _custom(
+        [_s("du", "ΔU", "kJ", True), _s("q", "q", "kJ", True), _s("w", "w", "kJ", True)],
+        du=("q + w", lambda v: v["q"] + v["w"]), q=("du − w", lambda v: v["du"] - v["w"]),
+        w=("du − q", lambda v: v["du"] - v["q"])),
+    "ph": _acid_base("pH", "pKa", "[A⁻]", "[HA]"),
+    "poh": _acid_base("pOH", "pKb", "[BH⁺]", "[B]"),
+    "rate": _custom(
+        [_s("r", "rate", "M/s"), _s("k", "k"), _s("a", "[A]", CONC), _s("m", "m", signed=True, exact=True),
+         _s("b", "[B]", CONC), _s("n", "n", signed=True, exact=True)],
+        r=("k × a ^ m × b ^ n", lambda v: v["k"] * v["a"] ** v["m"] * v["b"] ** v["n"]),
+        k=("[ r | a ^ m × b ^ n ]", lambda v: v["r"] / (v["a"] ** v["m"] * v["b"] ** v["n"])),
+        a=("( [ r | k × b ^ n ] ) ^( [ 1 | m ] )", lambda v: (v["r"] / (v["k"] * v["b"] ** v["n"])) ** (1 / v["m"])),
+        b=("( [ r | k × a ^ m ] ) ^( [ 1 | n ] )", lambda v: (v["r"] / (v["k"] * v["a"] ** v["m"])) ** (1 / v["n"])),
+        m=("[ ln( [ r | k × b ^ n ] ) | ln( a ) ]",
+           lambda v: _ln(v["r"] / (v["k"] * v["b"] ** v["n"])) / _ln(v["a"])),
+        n=("[ ln( [ r | k × a ^ m ] ) | ln( b ) ]",
+           lambda v: _ln(v["r"] / (v["k"] * v["a"] ** v["m"])) / _ln(v["b"]))),
+    "zero_order": _custom(
+        [_s("at", "[A]t", CONC), _s("a0", "[A]₀", CONC), _s("k", "k (M/s)", "M/s"), _s("t", "t", TIME)],
+        at=("a0 − k × t", lambda v: v["a0"] - v["k"] * v["t"]),
+        a0=("at + k × t", lambda v: v["at"] + v["k"] * v["t"]),
+        k=("[ a0 − at | t ]", lambda v: (v["a0"] - v["at"]) / v["t"]),
+        t=("[ a0 − at | k ]", lambda v: (v["a0"] - v["at"]) / v["k"])),
+    "first_order": _custom(
+        [_s("at", "[A]t", CONC), _s("a0", "[A]₀", CONC), _s("k", "k", _RATE_UNIT), _s("t", "t", TIME)],
+        at=("a0 × e^( − k × t )", lambda v: v["a0"] * _exp(-v["k"] * v["t"])),
+        a0=("at × e^( k × t )", lambda v: v["at"] * _exp(v["k"] * v["t"])),
+        k=("[ ln( [ a0 | at ] ) | t ]", lambda v: _ln(v["a0"] / v["at"]) / v["t"]),
+        t=("[ ln( [ a0 | at ] ) | k ]", lambda v: _ln(v["a0"] / v["at"]) / v["k"])),
+    "second_order": _custom(
+        [_s("at", "[A]t", CONC), _s("a0", "[A]₀", CONC), _s("k", "k", "M⁻¹·s⁻¹"), _s("t", "t", TIME)],
+        at=("[ 1 | [ 1 | a0 ] + k × t ]", lambda v: 1 / (1 / v["a0"] + v["k"] * v["t"])),
+        a0=("[ 1 | [ 1 | at ] − k × t ]", lambda v: 1 / (1 / v["at"] - v["k"] * v["t"])),
+        k=("[ [ 1 | at ] − [ 1 | a0 ] | t ]", lambda v: (1 / v["at"] - 1 / v["a0"]) / v["t"]),
+        t=("[ [ 1 | at ] − [ 1 | a0 ] | k ]", lambda v: (1 / v["at"] - 1 / v["a0"]) / v["k"])),
+    "michaelis": _custom(
+        [_s("v", "v", "M/s"), _s("vm", "Vmax", "M/s"), _s("s", "[S]", CONC), _s("km", "Km", CONC)],
+        v=("[ vm × s | km + s ]", lambda x: x["vm"] * x["s"] / (x["km"] + x["s"])),
+        vm=("[ v × ( km + s ) | s ]", lambda x: x["v"] * (x["km"] + x["s"]) / x["s"]),
+        s=("[ v × km | vm − v ]", lambda x: x["v"] * x["km"] / (x["vm"] - x["v"])),
+        km=("[ s × ( vm − v ) | v ]", lambda x: x["s"] * (x["vm"] - x["v"]) / x["v"])),
+}
+
+
+def _newton(f, guess: float, limit: float = math.inf) -> float:
+    """Root of f near an ideal-gas guess, keeping 0 < x < limit."""
+    x = guess if guess < limit else limit * 0.9
+    for _ in range(100):
+        h = x * 1e-7
+        step = f(x) / ((f(x + h) - f(x)) / h)
+        x -= step
+        if not 0 < x < limit:
+            break
+        if abs(step) < 1e-11 * x:
+            return x
+    raise ValueError("No gas-phase solution (the gas may condense here).")
+
+
+def _vdw_p(v: dict) -> float:
+    if v["v"] <= v["n"] * v["b"]:
+        raise ValueError("Volume is smaller than the molecules themselves.")
+    return v["n"] * R * v["t"] / (v["v"] - v["n"] * v["b"]) - v["a"] * (v["n"] / v["v"]) ** 2
+
+
+def _vdw_volume(v: dict) -> float:
+    # Newton on x = V - nb, so the search can never go below the molecules' own volume
+    own = v["n"] * v["b"]
+    return own + _newton(lambda x: _vdw_p(dict(v, v=x + own)) - v["p"], v["n"] * R * v["t"] / v["p"])
+
+
+def _vdw_moles(v: dict) -> float:
+    return _newton(lambda n: _vdw_p(dict(v, n=n)) - v["p"], v["p"] * v["v"] / (R * v["t"]), v["v"] / v["b"])
+
+
+FORMULAS["vdw"] = dict(_custom(
+    [_s("p", "P", PRES), _s("v", "V", VOL), _s("n", "n", "mol"), _T,
+     _s("a", "a", "L²·atm/mol²"), _s("b", "b", "L/mol")],
+    p=("[ n × R × t | v − n × b ] − [ a × n ^ 2 | v ^ 2 ]", _vdw_p),
+    v=("[ n × R × t | p + [ a × n ^ 2 | V² ] ] + n × b", _vdw_volume),
+    n=("[ ( p + [ a × n² | v ^ 2 ] ) × ( v − n· × b ) | R × t ]", _vdw_moles),
+    t=("[ ( p + [ a × n ^ 2 | v ^ 2 ] ) × ( v − n × b ) | n × R ]",
+       lambda v: (v["p"] + v["a"] * (v["n"] / v["v"]) ** 2) * (v["v"] - v["n"] * v["b"]) / (v["n"] * R)),
+    a=("( [ n × R × t | v − n × b ] − p ) × [ v ^ 2 | n ^ 2 ]",
+       lambda v: (v["n"] * R * v["t"] / (v["v"] - v["n"] * v["b"]) - v["p"]) * (v["v"] / v["n"]) ** 2),
+    b=("[ v | n ] − [ R × t | p + [ a × n ^ 2 | v ^ 2 ] ]",
+       lambda v: v["v"] / v["n"] - R * v["t"] / (v["p"] + v["a"] * (v["n"] / v["v"]) ** 2))),
+    presets={gas: {"a": a, "b": b} for gas, (a, b) in VDW.items()})
+
+
+def targets(formula: str) -> list[str]:
+    """Slot keys that can be solved for."""
+    spec = FORMULAS[formula]
+    return [s["key"] for s in spec["slots"] if "powers" in spec or s["key"] in spec["forms"]]
+
+
+def rearrange(formula: str, target: str) -> tuple[list[str], list[str]]:
+    """(numerator keys, denominator keys) of `target = ...` for a product formula."""
+    powers = FORMULAS[formula]["powers"]
+    others = [k for k in powers if k != target]
+    return ([k for k in others if powers[k] != powers[target]],
+            [k for k in others if powers[k] == powers[target]])
+
+
+def layout(formula: str, target: str) -> list[str]:
+    """Tokens for the right-hand side of `target = ...`."""
+    spec = FORMULAS[formula]
+    if "forms" in spec:
+        return spec["forms"][target][0].split()
+    top, bottom = rearrange(formula, target)
+    above, below = spec["top"], spec["under"]
+    if spec["powers"][target] < 0:  # the constant moves to the other side of the bar
+        above, below = below, above
+    top = " × ".join(([above] if above else []) + top)
+    bottom = " × ".join(([below] if below else []) + bottom)
+    return f"[ {top or 1} | {bottom} ]".split() if bottom else top.split()
+
+
+def sig_figs(text: str) -> int:
+    """Significant figures as typed. Trailing zeros of a whole number do not count."""
+    mantissa = text.strip().lower().lstrip("+-").split("e")[0]
+    digits = mantissa.replace(".", "").lstrip("0")
+    if "." not in mantissa:
+        digits = digits.rstrip("0")
+    return max(1, len(digits))
+
+
+def round_sig(value: float, figures: int) -> str:
+    text = f"{value:#.{figures}g}".rstrip(".")
+    return text.replace(".e", "e")
+
+
+@dataclass(frozen=True)
+class FormulaResult:
+    value: float | None = None        # in the unit asked for
+    rounded: str = ""
+    steps: tuple[str, ...] = ()
+    bad: dict = field(default_factory=dict)   # slot key -> "missing" or why it is invalid
+    error: str = ""
+
+
+def solve_formula(formula: str, target: str, raw: dict[str, tuple[str, str]]) -> FormulaResult:
+    """Solve a card for `target`. raw: {key: (typed text, unit)}; the target needs only its unit."""
+    spec = FORMULAS[formula]
+    slots = {s["key"]: s for s in spec["slots"]}
+    values: dict[str, float | None] = {target: None}
+    bad, converted, figures, used = {}, [], [], set(layout(formula, target))
+    for key, slot in slots.items():
+        if key == target or ("forms" in spec and key not in used):
+            continue
+        text, unit = raw.get(key, ("", ""))
+        if not text.strip():
+            bad[key] = "missing"
+            continue
+        try:
+            number = float(text)
+        except ValueError:
+            bad[key] = "is not a number"
+            continue
+        units = slot["units"]
+        scale, offset = units.get(unit, next(iter(units.values())))
+        base = number * scale + offset
+        if not math.isfinite(base) or (not slot["signed"] and base <= 0):
+            bad[key] = "must be above zero"
+        elif key == "purity" and base > 1:
+            bad[key] = "cannot exceed 100 %"
+        else:
+            values[key] = base
+            if not slot["exact"] and not (key == "purity" and base == 1):
+                figures.append(sig_figs(text))
+            if (scale, offset) != (1, 0):
+                converted.append(f"{slot['symbol']}: {text.strip()} {unit} = {base:.6g} {next(iter(units))}")
+    if bad:
+        return FormulaResult(bad=bad)
+    slot = slots[target]
+    try:
+        if "powers" in spec:
+            base = solve_power(values, spec["powers"], spec["constant"])
+        else:
+            base = spec["forms"][target][1](values)
+        if not math.isfinite(base):
+            raise OverflowError
+    except (OverflowError, ZeroDivisionError, ValueError, TypeError):
+        return FormulaResult(error="No real answer for these numbers. Check signs and sizes.")
+    if not slot["signed"] and base <= 0:
+        return FormulaResult(error=f"{slot['symbol']} would not be above zero. Check the numbers.")
+    known = dict(values, **{target: base})
+    if formula == "dilution" and known["c2"] > known["c1"] * (1 + 1e-9):
+        return FormulaResult(error="A dilution cannot raise the concentration (C2 > C1).")
+    if target == "purity" and base > 1 + 1e-9:
+        return FormulaResult(error="That gives a purity above 100 %. Check the numbers.")
+    units = slot["units"]
+    unit = raw.get(target, ("", ""))[1]
+    unit = unit if unit in units else next(iter(units))
+    scale, offset = units[unit]
+    value = (base - offset) / scale
+
+    def written(write):
+        text = " ".join(write(t) if t in slots else t for t in layout(formula, target))
+        return text.replace("[", "(").replace("]", ")").replace("|", ") ÷ (")
+
+    def number(key):
+        x = f"{values[key]:.6g}"
+        return f"({x})" if values[key] < 0 else x
+
+    steps = [*converted, f"{slot['symbol']} = " + written(lambda k: slots[k]["symbol"]),
+             f"{slot['symbol']} = " + written(number), f"{slot['symbol']} = {value:.6g} {unit}".rstrip()]
+    rounded = f"{value:.5g}"
+    if "powers" in spec and figures:  # the simple sig-fig rule only holds for × and ÷
+        rounded = round_sig(value, min(figures))
+        steps.append(f"To {min(figures)} significant figure(s): {rounded} {unit}".rstrip())
+    # free energy (or a cell potential, with the opposite sign) also gets a conclusion
+    energy = {"gibbs_hs": "dg", "gibbs_k": "dg", "gibbs_q": "g", "dg_cell": "dg"}.get(formula)
+    if energy:
+        steps.append(f"Conclusion: {spontaneity(known[energy])}")
+    elif formula in ("nernst", "nernst_25", "e_and_k", "conc_cell"):
+        steps.append(f"Conclusion: {spontaneity(-known['e'])}")
+    return FormulaResult(value, rounded, tuple(steps))
+
+
+_GAS_LAW = ("ideal_gas", "density", "osmotic", "kp_kc", "vdw")  # these use R in L·atm
+
+
+def constants_used(formula: str) -> list[str]:
+    """One descriptor per constant that appears in any arrangement of a card."""
+    words = {w for target in targets(formula) for token in layout(formula, target)
+             for w in token.replace("(", " ").replace(")", " ").replace("−", " ").split()}
+    known = {
+        "R": ("R = 0.082057 L·atm/(mol·K), gas constant" if formula in _GAS_LAW
+              else "R = 8.3145 J/(mol·K), gas constant"),
+        "F": "F = 96485 C/mol, Faraday constant",
+        "h": "h = 6.6261e-34 J·s, Planck constant",
+        "c": "c = 2.9979e8 m/s, speed of light",
+        "0.05916": "0.05916 V = 2.303·R·T/F at 25 °C",
+    }
+    # calorimetry's c is a specific heat, which is a slot and never a printed token
+    keys = {s["key"] for s in FORMULAS[formula]["slots"]}
+    notes = [note for name, note in known.items() if name in words and name not in keys]
+    if formula in ("boiling", "freezing"):
+        notes.append("K is filled in for water: Kb = 0.512, Kf = 1.86 °C·kg/mol")
+    return notes
+
+
+# calculators that are not cards but still rely on a constant
+FORM_CONSTANTS = {
+    ("Real gas (van der Waals)", "van der Waals"): "R = 0.082057 L·atm/(mol·K), gas constant. a and b depend on the gas.",
+    ("Strong acid or base", "pH"): "Kw = 1.0e-14 at 25 °C, ion product of water",
+    ("Strong acid or base", "After dilution"): "Kw = 1.0e-14 at 25 °C, ion product of water",
+    ("pH drift after adding acid or base", "Drift"): "Kw = 1.0e-14 at 25 °C, ion product of water",
+    ("Buffer capacity", "Capacity"): "Kw = 1.0e-14 at 25 °C, ion product of water",
+}

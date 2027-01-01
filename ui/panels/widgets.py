@@ -1,0 +1,67 @@
+"""Small display widgets for the calculator panels."""
+import tkinter as tk
+
+from ui.theme import BAR, HOVER, INK
+
+
+class FractionEq(tk.Frame):
+    """Shows an equation, drawing each "a ÷ b" side as a stacked fraction."""
+
+    def __init__(self, parent, bg, fg, font=("Helvetica", 15, "bold")):
+        super().__init__(parent, bg=bg, pady=8)
+        self.style = dict(bg=bg, fg=fg, font=font)
+
+    def set(self, text):
+        for child in self.winfo_children():
+            child.destroy()
+        for chunk in filter(None, (c.strip() for c in text.split("      "))):
+            row = tk.Frame(self, bg=self.style["bg"])
+            row.pack()
+            for i, side in enumerate(chunk.split(" = ")):
+                if i:
+                    tk.Label(row, text=" = ", **self.style).pack(side=tk.LEFT)
+                top, sep, bottom = side.partition(" ÷ ")
+                if not sep or " ÷ " in bottom:
+                    tk.Label(row, text=side, wraplength=420, **self.style).pack(side=tk.LEFT)
+                    continue
+                stack = tk.Frame(row, bg=self.style["bg"])
+                stack.pack(side=tk.LEFT)
+                tk.Label(stack, text=top, **self.style).pack()
+                tk.Frame(stack, bg=self.style["fg"], height=2).pack(fill=tk.X)
+                tk.Label(stack, text=bottom, **self.style).pack()
+
+
+class Segmented(tk.Frame):
+    """A row of toggle buttons used in place of a short dropdown."""
+
+    def __init__(self, parent, values=(), command=None, columns=3):
+        super().__init__(parent, bg="#ffffff")
+        self.command, self.columns = command, columns
+        self.choice = tk.StringVar(self)
+        self.values = []
+        self.set_values(values)
+
+    def set_values(self, values):
+        for child in self.winfo_children():
+            child.destroy()
+        self.values = list(values)
+        for i, value in enumerate(self.values):
+            tk.Radiobutton(self, text=value, value=value, variable=self.choice, command=self.command,
+                           indicatoron=False, relief=tk.FLAT, bg=BAR, fg=INK, selectcolor=HOVER,
+                           activebackground=HOVER, padx=8, pady=3).grid(
+                row=i // self.columns, column=i % self.columns, sticky="ew", padx=1, pady=1)
+        for column in range(min(self.columns, len(self.values))):
+            self.columnconfigure(column, weight=1)
+        if self.values:
+            self.choice.set(self.values[0])
+
+    def get(self):
+        return self.choice.get()
+
+    def set(self, value):
+        self.choice.set(value)
+
+    def current(self, index=None):
+        if index is None:
+            return self.values.index(self.get())
+        self.choice.set(self.values[index])
