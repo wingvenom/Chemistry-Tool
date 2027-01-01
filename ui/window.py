@@ -36,6 +36,7 @@ from ui.theme import UI_FONT
 from ui.theme import PRESETS
 from ui.theme import canvas_image
 from ui.editor2d import Editor2DBase, Editor2DTools, Editor2DStudio
+from ui.dialogs.disclaimer import show_review
 from ui.editor_extras import Editor2DExtras
 from ui.viewer3d import Viewer3DBase, Viewer3DTools, Viewer3DStudio, turn
 
@@ -524,6 +525,8 @@ class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
             self.icon_button(bar, spec, command, tip).pack(side=tk.LEFT, padx=2)
         self.ptable_icon(bar, self.toggle_ptable,
                          "Open or close the periodic table panel").pack(side=tk.LEFT, padx=2)
+        self.icon_button(bar, "o 3 3 21 21; l 12 11 12 17; d 10.7 6 13.3 8.6", lambda: show_review(self.root),
+                         "Disclaimer and About").pack(side=tk.RIGHT, padx=2)
 
         self.status = tk.Label(root, anchor="w", bg="#32215c", fg="white", font=UI_FONT)
         self.status.pack(side=tk.BOTTOM, fill=tk.X)
