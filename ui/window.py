@@ -15,6 +15,8 @@ from rdkit.Chem import rdDepictor
 from engines import aromaticity
 from engines import stereochemistry
 from ui.panels import conformers
+from ui.panels.acid_base import AcidBasePanel
+from ui.panels.chem_calculators import ChemCalculatorsPanel
 from engines.naming import NameLookup
 from ui.theme import ELEMENTS
 from ui.theme import INK
@@ -453,6 +455,7 @@ class Studio(Sketcher, Editor2DStudio, Viewer3DStudio):
         self.canvas_size, self.view_zoom = None, 1.0
         self.ptable = None
         self.conf_panel = self.conf_sash = None
+        self.calc_panel = self.acid_panel = None
 
         root.config(bg=CARD, highlightthickness=3, highlightbackground=PURPLE,
                     highlightcolor=PURPLE)
@@ -491,6 +494,10 @@ class Studio(Sketcher, Editor2DStudio, Viewer3DStudio):
              "Aromaticity: highlight rings and classify them"),
             ("l 12 3 12 21; p 12 3 4 9 12 13; p 12 13 20 17 12 21", self.toggle_chirality,
              "Chirality: find stereocenters and label R/S"),
+            ("p 5 2 19 2 19 22 5 22; l 8 6 16 6; d 7 10 10 13; d 14 10 17 13; d 7 16 10 19; "
+             "d 14 16 17 19", self.toggle_calculators, "Chemistry calculators (replaces the 3D side)"),
+            ("l 9 3 15 3; l 10 3 10 9; l 14 3 14 9; l 10 9 4 21; l 14 9 20 21; l 4 21 20 21; l 7 15 17 15",
+             self.toggle_acid_base, "Acids and bases (replaces the 3D side)"),
             (conformers.icon_spec(), self.toggle_conformers,
              "Chair conformations: ring flip, axial/equatorial and A-values"),
             ("t SMI 8", self.show_smiles, "Show the SMILES code of the selected molecule in the SMILES box"),
@@ -755,21 +762,54 @@ class Studio(Sketcher, Editor2DStudio, Viewer3DStudio):
         self.stereo_key, self.stereo_result = key, result
         return result
 
-    def toggle_3d(self):
+    def side_panels(self):
+        """Whatever can fill the right-hand side, keyed by name (unopened ones are None)."""
+        return {"3d": self.right_half, "calc": self.calc_panel, "acid": self.acid_panel}
+
+    def side_open(self):
+        return any(f is not None and f.winfo_manager() for f in self.side_panels().values())
+
+    def show_side(self, name):
+        """Show one right-hand panel by name, or none of them."""
         panes = self.right_half.master
-        hide = bool(self.right_half.winfo_manager())
-        if hide:
-            self.right_half.grid_remove()
+        for frame in self.side_panels().values():
+            if frame is not None:
+                frame.grid_remove()
+        if name is None:
             self.divider.place_forget()
             panes.columnconfigure(1, weight=0, uniform="")
         else:
-            self.right_half.grid()
+            if name == "3d":
+                self.right_half.grid()
+            else:
+                self.side_panels()[name].grid(row=0, column=1, sticky="nsew", padx=(2, 0))
             self.apply_split()
+        if self.window_selected in self.side_panels() and self.window_selected != name:
+            self.select_window("2d")
+
+    def toggle_3d(self):
+        self.show_side(None if self.right_half.winfo_manager() else "3d")
+
+    def toggle_panel(self, name):
+        frame = self.side_panels()[name]
+        if frame is not None and frame.winfo_manager():
+            self.show_side("3d")  # closing a panel brings 3D back
+            return
+        if frame is None:
+            cls = {"calc": ChemCalculatorsPanel, "acid": AcidBasePanel}[name]
+            extra = {"open_acid_base": self.toggle_acid_base} if name == "calc" else {}
+            setattr(self, name + "_panel", cls(self.right_half.master, **extra))
+        self.show_side(name)
+
+    def toggle_calculators(self):
+        self.toggle_panel("calc")
+
+    def toggle_acid_base(self):
+        self.toggle_panel("acid")
 
     def toggle_ptable(self, retry=True):
         if self.ptable and self.ptable.winfo_manager():
-            self.ptable.pack_forget()
-            self.sash.pack_forget()
+            self.close_ptable()
             return
         panes = self.right_half.master
         if self.ptable is None:
@@ -791,6 +831,7 @@ class Studio(Sketcher, Editor2DStudio, Viewer3DStudio):
             self.sash.bind("<Leave>", lambda _e: self.sash.config(bg=PURPLE))
             self.add_tip(self.sash, "Drag to resize the periodic table")
             self.ptable.config(height=int(self.root.winfo_height() * 0.5))
+        self.close_conformers()
         # table goes along the bottom, above the status bar
         self.ptable.pack(side=tk.BOTTOM, fill=tk.X, before=panes)
         self.sash.pack(side=tk.BOTTOM, fill=tk.X, before=panes)
@@ -816,7 +857,7 @@ class Studio(Sketcher, Editor2DStudio, Viewer3DStudio):
     # ---------- selected window, Ctrl+S, SMILES ----------
     def window_frames(self):
         frames = {"2d": self.left_half, "3d": self.right_half, "chair": self.conf_panel,
-                  "ptable": self.ptable}
+                  "ptable": self.ptable, "calc": self.calc_panel, "acid": self.acid_panel}
         return {k: f for k, f in frames.items() if f is not None}
 
     def select_window(self, name):
@@ -867,8 +908,7 @@ class Studio(Sketcher, Editor2DStudio, Viewer3DStudio):
     def toggle_conformers(self):
         panes = self.right_half.master
         if self.conf_panel and self.conf_panel.winfo_manager():
-            self.conf_panel.pack_forget()
-            self.conf_sash.pack_forget()
+            self.close_conformers()
             return
         if self.conf_panel is None:
             self.conf_panel = conformers.ConformerPanel(self.root, self.icon_button, self.add_tip)
@@ -881,8 +921,23 @@ class Studio(Sketcher, Editor2DStudio, Viewer3DStudio):
             self.conf_sash.bind("<Leave>", lambda _e: self.conf_sash.config(bg=PURPLE))
             self.add_tip(self.conf_sash, "Drag to resize the chair panel")
             self.conf_panel.config(height=int(self.root.winfo_height() * 0.5))
+        self.close_ptable()
         self.conf_panel.pack(side=tk.BOTTOM, fill=tk.X, before=panes)
         self.conf_sash.pack(side=tk.BOTTOM, fill=tk.X, before=panes)
+
+    def close_conformers(self):
+        if self.conf_panel and self.conf_panel.winfo_manager():
+            self.conf_panel.pack_forget()
+            self.conf_sash.pack_forget()
+            if self.window_selected == "chair":
+                self.select_window("2d")
+
+    def close_ptable(self):
+        if self.ptable and self.ptable.winfo_manager():
+            self.ptable.pack_forget()
+            self.sash.pack_forget()
+            if self.window_selected == "ptable":
+                self.select_window("2d")
 
     def resize_conformers(self, e):
         bottom = self.conf_panel.winfo_rooty() + self.conf_panel.winfo_height()
@@ -897,7 +952,7 @@ class Studio(Sketcher, Editor2DStudio, Viewer3DStudio):
     def apply_split(self, percent=None):
         panes = self.right_half.master
         left = max(1, round(self.split_fraction * 1000))
-        if self.right_half.winfo_manager():
+        if self.side_open():
             panes.columnconfigure(0, weight=left, uniform="half")
             panes.columnconfigure(1, weight=1000 - left, uniform="half")
             self.divider.place(relx=self.split_fraction, rely=0, relheight=1, anchor="n")

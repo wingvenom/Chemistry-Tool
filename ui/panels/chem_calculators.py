@@ -1,0 +1,806 @@
+"""Calculator panel that takes the place of the 3D side. Maths lives in engines/calc_engine.py."""
+import tkinter as tk
+from tkinter import ttk
+
+from engines import calc_engine as ce
+from engines.calc_engine import CONC, ENERGY, ENTROPY, LENGTH, MASS, PRES, TEMP, TIME, VOL
+from ui.theme import BAR, CARD, EDGE, HOVER, INK, PURPLE, UI_FONT
+
+def F(key, label, kind="num", units=None, optional=False, choices=None):
+    return dict(key=key, label=label, kind=kind, units=units, optional=optional, choices=choices)
+
+
+def Form(name, equation, fields, solve, example, targets=None):
+    return dict(name=name, equation=equation, fields=fields, solve=solve,
+                example=example, targets=targets)
+
+
+def g(x):
+    return f"{x:.5g}"
+
+
+def pairs(text):
+    out = {}
+    for part in filter(str.strip, text.split(",")):
+        name, sep, value = part.partition("=")
+        if not sep:
+            raise ValueError("Write amounts like: H2=4, O2=16")
+        out[name.strip()] = float(value)
+    return out
+
+
+def rows(text):
+    out = []
+    for part in filter(str.strip, text.split(";")):
+        left, sep, right = part.partition(":")
+        if not sep:
+            raise ValueError("Write each experiment as inputs:result, separated by ;")
+        out.append(([float(x) for x in left.split(",")], float(right)))
+    return out
+
+
+def amounts(v):
+    return {"grams" if v["amounts_unit"] == "g" else "moles": pairs(v["amounts"])}
+
+
+# ---------- solvers ----------
+def empirical(v):
+    r = ce.empirical_formula(pairs(v["data"]), percent=v["basis"] == "mass %",
+                             molar_mass_hint=v["mm"])
+    extra = f"\nMolecular formula: {r.molecular_formula}" if r.molecular_formula else ""
+    return f"Empirical formula: {r.formula} ({g(r.mass)} g/mol){extra}"
+
+
+def net_ionic(v):
+    r = ce.net_ionic_equation(v["eq"])
+    return f"Balanced: {r.balanced}\nComplete ionic: {r.complete_ionic}\nNet ionic: {r.net_ionic}"
+
+
+def stoich(v):
+    result = ce.stoichiometry(v["eq"], v["known"].strip(), v["amount"], v["amount_unit"])
+    return "\n".join(f"{s}: {g(a.moles)} mol = {g(a.grams)} g" for s, a in result.items())
+
+
+def yields(v):
+    r = ce.limiting_reagent(v["eq"], **amounts(v))
+    lines = [r.balanced, "Limiting reagent: " + ", ".join(r.limiting)]
+    lines += [f"Theoretical yield {s}: {g(a.grams)} g ({g(a.moles)} mol)" for s, a in r.products.items()]
+    lines += [f"Left over {s}: {g(a.grams)} g" for s, a in r.leftover.items()]
+    if v["actual"] is not None:
+        name = v["product"].strip() or (next(iter(r.products)) if len(r.products) == 1 else "")
+        if name not in r.products:
+            raise ValueError("Type which product the actual yield is for.")
+        theory = r.products[name]
+        theory = theory.grams if v["actual_unit"] == "g" else theory.moles
+        lines.insert(0, f"Percent yield of {name}: {g(ce.percent_yield(v['actual'], theory))} %")
+    return "\n".join(lines)
+
+
+def mass(v):
+    text = v["substance"].strip()
+    mm = ce.molar_mass(**{"formula" if v["type"] == "Formula" else "smiles": text})
+    out = f"Molar mass: {g(mm)} g/mol"
+    if v["amount"] is not None:
+        if v["amount_unit"] == "g":
+            out += f"\n{g(v['amount'])} g = {g(ce.grams_to_moles(v['amount'], mm))} mol"
+        else:
+            out += f"\n{g(v['amount'])} mol = {g(ce.moles_to_grams(v['amount'], mm))} g"
+    return out
+
+
+def concentration(unit_name, size):
+    def solve(v):
+        target = v["_target"]
+        value = ce.solve_power({"c": v["c"], "n": v["n"], size: v[size]}, {"c": 1, size: 1, "n": -1})
+        per = "L" if size == "v" else "kg"
+        if target == "c":
+            return f"{unit_name} = {g(value)} mol per {per}"
+        if target == "n":
+            return f"n = {g(value)} mol"
+        return f"{'Volume' if size == 'v' else 'Solvent mass'} = {g(value)} {per}"
+    return solve
+
+
+def dilution(v):
+    r = ce.solve_dilution(v["c1"], v["v1"], v["c2"], v["v2"])
+    t = v["_target"]
+    if t.startswith("c"):
+        return f"{t.upper()} = {g(r[t])} M"
+    return f"{t.upper()} = {g(r[t])} L = {g(r[t] * 1000)} mL"
+
+
+def prep(v):
+    return f"Weigh {g(ce.mass_for_solution(v['c'], v['v'], v['mm'], v['purity'] or 1))} g"
+
+
+def buffer(v):
+    b = ce.buffer_prep(v["ph"], v["pka"], v["c"], v["v"], v["mma"], v["mmb"])
+    return (f"[base]/[acid] = {g(b.base_to_acid)}\nAcid: {g(b.acid.grams)} g ({g(b.acid.moles)} mol)\n"
+            f"Base: {g(b.base.grams)} g ({g(b.base.moles)} mol)\n{b.warning}")
+
+
+def serial(v):
+    steps = ce.serial_dilution(v["c"], v["factor"], v["steps"], v["v"])
+    return "\n".join(f"Tube {s.tube}: {g(s.concentration)} M = {g(s.transfer * 1000)} mL transfer + "
+                     f"{g(s.diluent * 1000)} mL diluent" for s in steps)
+
+
+def beer(v):
+    r = ce.beer_lambert(v["a"], v["e"], v["l"], v["c"])
+    key, name, unit = {"a": ("A", "A", ""), "e": ("epsilon", "ε", "L/(mol·cm)"),
+                       "l": ("path", "l", "cm"), "c": ("c", "c", "M")}[v["_target"]]
+    return f"{name} = {g(r[key])} {unit}"
+
+
+def ice(v):
+    table = ce.ice_table(v["eq"], pairs(v["initial"]), v["k"])
+    return "\n".join(f"{s}:  I {g(i)} M   C {g(c)} M   E {g(e)} M" for s, (i, c, e) in table.items())
+
+
+def solubility(v):
+    cation, m, anion, n = ce.salt_ions(v["salt"])
+    common = v["common"] or 0
+    s = ce.molar_solubility(v["ksp"], m, n, common if v["ion"] == "cation" else 0,
+                            common if v["ion"] == "anion" else 0)
+    mm = ce.molar_mass(formula=v["salt"])
+    return (f"Ions: {m} {cation} + {n} {anion}\nMolar solubility: {g(s)} M\n"
+            f"Solubility: {g(ce.moles_to_grams(s, mm))} g/L")
+
+
+def ksp(v):
+    cation, m, anion, n = ce.salt_ions(v["salt"])
+    s = v["s"]
+    if v["s_unit"] == "g/L":
+        s = ce.grams_to_moles(s, ce.molar_mass(formula=v["salt"]))
+    return f"Ions: {m} {cation} + {n} {anion}\nKsp = {g(ce.ksp_from_solubility(s, m, n))}"
+
+
+def gibbs_hs(v):
+    r = ce.gibbs(v["t"], dh=v["dh"], ds=v["ds"])
+    return f"ΔG° = {g(r['dG_standard'])} kJ/mol\nK = {g(r['K'])}"
+
+
+def gibbs_k(v):
+    if v["_target"] == "dg":
+        return f"ΔG° = {g(ce.gibbs(v['t'], k=v['k'])['dG_standard'])} kJ/mol"
+    return f"K = {g(ce.gibbs(v['t'], dg_standard=v['dg'])['K'])}"
+
+
+def gibbs_q(v):
+    return f"ΔG = {g(ce.gibbs(v['t'], dg_standard=v['dg'], q=v['q'])['dG'])} kJ/mol"
+
+
+def boil_freeze(key, word):
+    def solve(v):
+        args = {"kb" if key == "boiling_rise" else "kf": v["kc"]} if v["kc"] else {}
+        return f"{word} by {g(ce.colligative(v['m'], v['i'] or 1, **args)[key])} °C"
+    return solve
+
+
+def gas(v):
+    r = ce.ideal_gas(v["p"], v["v"], v["n"], v["t"])
+    t = v["_target"]
+    return f"{t.upper() if t != 'n' else 'n'} = {g(r[t])} " + {"p": "atm", "v": "L", "n": "mol", "t": "K"}[t]
+
+
+def rate(v):
+    t = v["_target"]
+    result = ce.rate_solve(t, v["m"], v["n"], v["rate"], v["k"], v["a"], v["b"])
+    order = v["m"] + v["n"]
+    unit = {"rate": "M/s", "a": "M", "b": "M", "k": f"M^{g(1 - order)}·s^-1"}[t]
+    return f"{ {'rate': 'rate', 'k': 'k', 'a': '[A]', 'b': '[B]'}[t]} = {g(result)} {unit}\nOverall order: {g(order)}"
+
+
+def orders(v):
+    found, k = ce.rate_law(rows(v["data"]))
+    return (f"Orders: {', '.join(map(g, found))}   Overall: {g(sum(found))}\n"
+            f"k = {g(k)} M^{g(1 - sum(found))}·s^-1")
+
+
+def arr_exp(v):
+    t = v["_target"]
+    result = ce.arrhenius_solve(t, v["k"], v["a"], v["ea"], v["t"])
+    name, unit = {"k": ("k", "(units of A)"), "a": ("A", "(units of k)"),
+                  "ea": ("Ea", "kJ/mol"), "t": ("T", "K")}[t]
+    return f"{name} = {g(result)} {unit}"
+
+
+def arr_line(v):
+    ea, a, slope = ce.arrhenius_fit([(x[0], k) for x, k in rows(v["data"])])
+    return f"slope = -Ea/R = {g(slope)} K\nEa = {g(ea)} kJ/mol\nA = {g(a)} (units of k)"
+
+
+def arr_two(v):
+    t = v["_target"]
+    if t in ("k2", "t2", "ea"):
+        r = ce.arrhenius(v["k1"], v["t1"], v["k2"], v["t2"], v["ea"])
+        value = r[{"k2": "k2", "t2": "T2", "ea": "Ea"}[t]]
+    else:  # the same equation with the two points swapped
+        r = ce.arrhenius(v["k2"], v["t2"], v["k1"], v["t1"], v["ea"])
+        value = r["k2" if t == "k1" else "T2"]
+    name, unit = {"k1": ("k1", "(units of k2)"), "k2": ("k2", "(units of k1)"), "t1": ("T1", "K"),
+                  "t2": ("T2", "K"), "ea": ("Ea", "kJ/mol")}[t]
+    return f"{name} = {g(value)} {unit}"
+
+
+def half(order):
+    def solve(v):
+        r = ce.kinetics(order, v["k"], v["a0"], v["time"])
+        out = f"Half-life = {g(r['half_life'])} s"
+        return out + (f"\n[A] at time t = {g(r['concentration'])} M" if "concentration" in r else "")
+    return solve
+
+
+def polarity(v):
+    delta, kind, ionic = ce.bond_polarity(v["e1"].strip(), v["e2"].strip())
+    return f"ΔEN = {delta:.2f}: {kind}\nAbout {ionic:.0f} % ionic character"
+
+
+EQ = F("eq", "Equation", "eq")
+AMOUNTS = F("amounts", "Reactant amounts", "text", ["g", "mol"])
+SALT = F("salt", "Salt formula", "text")
+T = F("t", "Temperature", units=TEMP)
+def order_fields(k_unit):
+    return [F("k", f"k, {k_unit}"), F("a0", "Initial [A]", units=CONC),
+            F("time", "Time (optional)", units=TIME, optional=True)]
+H2O = {"eq": ("H2 + O2", "H2O")}
+
+
+def P(name, equation, spec, example, constant=1.0):
+    """Form for a product-of-powers equation. spec rows: (key, label, units, power, output unit)."""
+    def solve(v):
+        t = v["_target"]
+        value = ce.solve_power({k: v[k] for k, *_ in spec}, {r[0]: r[3] for r in spec}, constant)
+        label, unit = next((r[1], r[4]) for r in spec if r[0] == t)
+        return f"{label.split(',')[0]} = {g(value)} {unit}"
+    return Form(name, equation, [F(r[0], r[1], units=r[2]) for r in spec], solve, example,
+                [r[0] for r in spec])
+
+
+def integrated(order, equation, k_unit):
+    def solve(v):
+        t = v["_target"]
+        value = ce.integrated_rate(order, v["a0"], v["at"], v["k"], v["t"])
+        name, unit = {"at": ("[A]t", "M"), "a0": ("[A]₀", "M"), "k": ("k", k_unit), "t": ("t", "s")}[t]
+        return f"{name} = {g(value)} {unit}"
+    return Form(["Zero order", "First order", "Second order"][order], equation,
+                [F("a0", "[A]₀", units=CONC), F("at", "[A] at time t", units=CONC),
+                 F("k", f"k, {k_unit}"), F("t", "Time", units=TIME)], solve,
+                {"a0": "1", "k": "0.05", "t": "10"}, ["at", "a0", "k", "t"])
+
+
+def partial(v):
+    result = ce.partial_pressures(pairs(v["moles"]), v["p"])
+    return "\n".join(f"P({gas}) = {g(p)} atm  (X = {g(x)})" for gas, (x, p) in result.items())
+
+
+def vdw(v):
+    value = ce.van_der_waals(v["gas"], v["n"], v["t"], v["p"], v["v"])
+    return f"P = {g(value)} atm" if v["_target"] == "p" else f"V = {g(value)} L"
+
+
+def two_point(first, second, energy, names):
+    """van 't Hoff and Clausius-Clapeyron share the two-temperature Arrhenius maths."""
+    def solve(v):
+        t = v["_target"]
+        r = ce.arrhenius(v[first], v["t1"], v[second], v["t2"], v[energy])
+        key, name, unit = {second: ("k2", names[0], names[1]), "t2": ("T2", "T2", "K"),
+                           energy: ("Ea", names[2], "kJ/mol")}[t]
+        return f"{name} = {g(r[key])} {unit}"
+    return solve
+
+
+def dg_cell(v):
+    if v["_target"] == "dg":
+        return f"ΔG° = {g(ce.dg_from_potential(v['n'], v['e']))} kJ/mol"
+    return f"E° = {g(ce.potential_from_dg(v['n'], v['dg']))} V"
+
+
+def e_and_k(v):
+    if v["_target"] == "e":
+        return f"E° = {g(ce.potential_from_k(v['n'], v['k'], v['t']))} V"
+    return f"K = {g(ce.k_from_potential(v['n'], v['e'], v['t']))} (no units)"
+
+
+def kp_kc(v):
+    if v["_target"] == "kp":
+        return f"Kp = {g(ce.kp_from_kc(v['kc'], v['dn'], v['t']))}"
+    return f"Kc = {g(ce.kc_from_kp(v['kp'], v['dn'], v['t']))}"
+
+
+def q_vs_k(v):
+    q = ce.reaction_quotient(v["eq"], pairs(v["conc"]))
+    words = {"equilibrium": "is at equilibrium", "forward": "shifts right (toward products)",
+             "reverse": "shifts left (toward reactants)"}
+    return f"Q = {g(q)}\nReaction {words[ce.reaction_direction(q, v['k'])]}"
+
+
+def delta_h(v):
+    if v["_target"] == "dh":
+        return f"ΔH = {g(ce.enthalpy_change(v['du'], v['dn'], v['t']))} kJ"
+    return f"ΔU = {g(ce.internal_energy_from_enthalpy(v['dh'], v['dn'], v['t']))} kJ"
+
+
+def menten(v):
+    t = v["_target"]
+    value = ce.michaelis(v["v"], v["vmax"], v["km"], v["s"])
+    name, unit = {"v": ("v", "M/s"), "vmax": ("Vmax", "M/s"), "km": ("Km", "M"), "s": ("[S]", "M")}[t]
+    return f"{name} = {g(value)} {unit}"
+
+
+def lineweaver(v):
+    vmax, km, slope, cut = ce.lineweaver_burk([(x[0], y) for x, y in rows(v["data"])])
+    return f"Vmax = {g(vmax)} M/s\nKm = {g(km)} M\nslope = {g(slope)} s\nintercept = {g(cut)} s/M"
+
+
+def conc_cell(v):
+    e = ce.concentration_cell(v["high"], v["low"], v["n"], v["t"])
+    return f"E cell = {g(e)} V\nThe dilute half-cell is the anode."
+
+
+TT = F("t", "Temperature", units=TEMP)
+
+
+CALCULATORS = {
+    "Equations": {
+        "Equation balancer": [Form("Balance", "atoms and charge are conserved", [EQ],
+                                   lambda v: ce.balance_equation(v["eq"]).text, H2O)],
+        "Empirical formula": [Form("From composition", "moles = mass ÷ atomic mass → simplest ratio", [
+            F("data", "Elements", "text"), F("basis", "Values are", "choice", choices=["mass %", "grams"]),
+            F("mm", "Molar mass, g/mol (optional)", optional=True)], empirical,
+            {"data": "C=40, H=6.7, O=53.3", "mm": "180.16"})],
+        "Net ionic equation": [Form("Net ionic", "cancel the spectator ions", [EQ], net_ionic,
+                                    {"eq": ("AgNO3 + NaCl", "AgCl + NaNO3")})],
+    },
+    "Stoichiometry": {
+        "Mole ratios": [Form("Mole ratios", "n(B) = n(A) × coefficient B ÷ coefficient A",
+                             [EQ, F("known", "Known substance", "text"),
+                              F("amount", "Its amount", units=["g", "mol"])], stoich,
+                             {**H2O, "known": "O2", "amount": "32"})],
+        "Limiting reagent and yield": [
+            Form("From a reaction", "% yield = actual ÷ theoretical × 100",
+                 [EQ, AMOUNTS, F("actual", "Actual yield (optional)", units=["g", "mol"], optional=True),
+                  F("product", "Product (if several)", "text", optional=True)], yields,
+                 {**H2O, "amounts": "H2=4, O2=16", "actual": "15"}),
+            Form("From two yields", "% yield = actual ÷ theoretical × 100",
+                 [F("actual", "Actual yield, g"), F("theory", "Theoretical yield, g")],
+                 lambda v: f"Percent yield: {g(ce.percent_yield(v['actual'], v['theory']))} %",
+                 {"actual": "15", "theory": "18"})],
+        "Molar mass and moles": [Form("Molar mass", "n = mass ÷ M", [
+            F("type", "Input type", "choice", choices=["Formula", "SMILES"]),
+            F("substance", "Substance", "text"),
+            F("amount", "Amount (optional)", units=["g", "mol"], optional=True)], mass,
+            {"substance": "H2O", "amount": "36"})],
+    },
+    "Solutions": {
+        "Molarity and molality": [
+            Form("Molarity", "M = n ÷ V", [F("c", "Molarity", units=CONC), F("n", "Moles of solute, mol"),
+                 F("v", "Solution volume", units=VOL)], concentration("M", "v"),
+                 {"n": "0.5", "v": "2"}, ["c", "n", "v"]),
+            Form("Molality", "m = n ÷ kg of solvent", [F("c", "Molality, mol/kg"),
+                 F("n", "Moles of solute, mol"), F("kg", "Solvent mass", units=MASS)],
+                 concentration("m", "kg"), {"n": "0.5", "kg": "1"}, ["c", "n", "kg"])],
+        "Dilution": [Form("Dilution", "C1·V1 = C2·V2", [F("c1", "C1", units=CONC), F("v1", "V1", units=VOL),
+                     F("c2", "C2", units=CONC), F("v2", "V2", units=VOL)], dilution,
+                     {"c1": "12", "c2": "1", "v2": "0.5"}, ["v1", "c1", "c2", "v2"])],
+        "Solution prep": [Form("Weigh a solid", "mass = M × V × molar mass ÷ purity", [
+            F("c", "Molarity", units=CONC), F("v", "Volume", units=VOL), F("mm", "Molar mass, g/mol"),
+            F("purity", "Purity, 0–1 (optional)", optional=True)], prep,
+            {"c": "0.5", "v": "0.25", "mm": "58.44"})],
+        "Buffer prep": [Form("Weigh both forms", "pH = pKa + log([A⁻]/[HA])", [
+            F("ph", "Target pH"), F("pka", "pKa"), F("c", "Total concentration", units=CONC),
+            F("v", "Volume", units=VOL), F("mma", "Acid molar mass, g/mol"),
+            F("mmb", "Base molar mass, g/mol")], buffer,
+            {"ph": "5", "pka": "4.76", "c": "0.1", "v": "1", "mma": "60.05", "mmb": "82.03"})],
+        "Serial dilution": [Form("Serial dilution", "Cₙ = C₀ ÷ factorⁿ", [
+            F("c", "Stock concentration", units=CONC), F("factor", "Dilution factor"),
+            F("steps", "Number of tubes"), F("v", "Volume per tube", units=VOL)], serial,
+            {"c": "1", "factor": "10", "steps": "3", "v": ("10", "mL")})],
+    },
+    "Gases": {
+        "Ideal gas": [Form("Ideal gas", "P·V = n·R·T", [F("p", "Pressure", units=PRES),
+            F("v", "Volume", units=VOL), F("n", "Moles, mol"), T], gas,
+            {"p": "1", "n": "1", "t": "273.15"}, ["v", "p", "n", "t"])],
+        "Combined gas law": [P("Combined", "P1·V1 ÷ T1 = P2·V2 ÷ T2", [
+            ("p2", "P2", PRES, -1, "atm"), ("p1", "P1", PRES, 1, "atm"), ("v1", "V1", VOL, 1, "L"),
+            ("t1", "T1", TEMP, -1, "K"), ("v2", "V2", VOL, -1, "L"), ("t2", "T2", TEMP, 1, "K")],
+            {"p1": "1", "v1": "2", "t1": "300", "v2": "1", "t2": "300"})],
+        "Partial pressure": [Form("Dalton", "P(i) = X(i)·P total", [F("moles", "Moles (N2=3, ...)", "text"),
+            F("p", "Total pressure", units=PRES)], partial, {"moles": "N2=3, O2=1", "p": "2"})],
+        "Graham's law": [P("Effusion", "rate1 ÷ rate2 = √(M2 ÷ M1)", [
+            ("r1", "rate1", None, 1, "(units of rate2)"), ("r2", "rate2", None, -1, "(units of rate1)"),
+            ("m1", "M1, g/mol", None, 0.5, "g/mol"), ("m2", "M2, g/mol", None, -0.5, "g/mol")],
+            {"r2": "1", "m1": "2.016", "m2": "32"})],
+        "Gas density and molar mass": [P("Density", "M = d·R·T ÷ P", [
+            ("M", "M, g/mol", None, 1, "g/mol"), ("d", "Density, g/L", None, -1, "g/L"),
+            ("T", "T", TEMP, -1, "K"), ("p", "P", PRES, 1, "atm")],
+            {"d": "1.964", "T": "273.15", "p": "1"}, ce.R)],
+        "Real gas (van der Waals)": [Form("van der Waals", "(P + a·n²/V²)(V − n·b) = n·R·T", [
+            F("gas", "Gas", "choice", choices=list(ce.VDW)), F("p", "Pressure", units=PRES),
+            F("v", "Volume", units=VOL), F("n", "Moles, mol"), TT], vdw,
+            {"gas": "CO2", "v": "1", "n": "1", "t": "300"}, ["p", "v"])],
+    },
+    "Equilibria": {
+        "ICE table": [Form("ICE", "K = [products]ⁿ ÷ [reactants]ᵐ", [EQ,
+            F("initial", "Initial, M", "text"), F("k", "K (no units)")], ice,
+            {"eq": ("H2(g) + I2(g)", "HI(g)"), "initial": "H2=1, I2=1", "k": "49"})],
+        "Solubility (Ksp)": [
+            Form("Find solubility", "Ksp = [cation]ᵐ[anion]ⁿ", [SALT, F("ksp", "Ksp (no units)"),
+                 F("ion", "Common ion", "choice", choices=["none", "cation", "anion"]),
+                 F("common", "Common ion, M (optional)", optional=True)], solubility,
+                 {"salt": "CaF2", "ksp": "3.9e-11"}),
+            Form("Find Ksp", "Ksp = [cation]ᵐ[anion]ⁿ", [SALT,
+                 F("s", "Solubility", units=["M", "g/L"])], ksp, {"salt": "CaF2", "s": "2.1e-4"})],
+        "Kp and Kc": [Form("Kp/Kc", "Kp = Kc·(RT)^Δn", [F("kp", "Kp"), F("kc", "Kc"),
+            F("dn", "Δn (moles of gas)"), TT], kp_kc, {"kc": "0.5", "dn": "-2", "t": "500"}, ["kp", "kc"])],
+        "Q vs K": [Form("Direction", "compare Q with K", [EQ, F("conc", "Concentrations, M", "text"),
+            F("k", "K")], q_vs_k, {"eq": ("H2(g) + I2(g)", "HI(g)"), "conc": "H2=1, I2=1, HI=2", "k": "49"})],
+        "van 't Hoff": [Form("van 't Hoff", "ln(K2/K1) = (ΔH/R)(1/T1 − 1/T2)", [F("k1", "K1"),
+            F("t1", "T1", units=TEMP), F("k2", "K2"), F("t2", "T2", units=TEMP), F("dh", "ΔH", units=ENERGY)],
+            two_point("k1", "k2", "dh", ("K2", "", "ΔH")),
+            {"k1": "10", "t1": "300", "t2": "350", "dh": "-40"}, ["k2", "dh", "t2"])],
+    },
+    "Thermodynamics": {
+        "Gibbs free energy": [
+            Form("ΔH and ΔS", "ΔG° = ΔH° − TΔS°", [T, F("dh", "ΔH°", units=ENERGY),
+                 F("ds", "ΔS°", units=ENTROPY)], gibbs_hs,
+                 {"t": "298", "dh": "-92.2", "ds": "-198.7"}),
+            Form("Equilibrium constant", "ΔG° = −RT ln K", [T, F("dg", "ΔG°", units=ENERGY),
+                 F("k", "K (no units)")], gibbs_k, {"t": "298", "k": "1000"}, ["dg", "k"]),
+            Form("Non-standard", "ΔG = ΔG° + RT ln Q", [T, F("dg", "ΔG°", units=ENERGY),
+                 F("q", "Q (no units)")], gibbs_q, {"t": "298", "dg": "-33", "q": "10"})],
+        "Colligative properties": [
+            Form("Boiling point", "ΔTb = i·Kb·m", [F("m", "Molality, mol/kg"),
+                 F("i", "van 't Hoff i (optional, 1)", optional=True),
+                 F("kc", "Kb (optional, water 0.512)", optional=True)],
+                 boil_freeze("boiling_rise", "Boiling point rises"), {"m": "1", "i": "2"}),
+            Form("Freezing point", "ΔTf = i·Kf·m", [F("m", "Molality, mol/kg"),
+                 F("i", "van 't Hoff i (optional, 1)", optional=True),
+                 F("kc", "Kf (optional, water 1.86)", optional=True)],
+                 boil_freeze("freezing_drop", "Freezing point drops"), {"m": "1", "i": "2"}),
+            Form("Osmotic pressure", "Π = i·M·R·T", [F("c", "Molarity", units=CONC), T,
+                 F("i", "van 't Hoff i (optional, 1)", optional=True)],
+                 lambda v: f"Π = {g(ce.osmotic_pressure(v['c'], v['t'], v['i'] or 1))} atm",
+                 {"c": "0.1", "t": "298", "i": "2"}),
+            Form("Vapor pressure", "P = X(solvent)·P°", [F("p0", "Pure solvent P°", units=PRES),
+                 F("a", "Solvent, mol"), F("b", "Solute, mol")],
+                 lambda v: f"P = {g(ce.vapor_pressure(v['p0'], v['a'], v['b']))} atm",
+                 {"p0": ("23.8", "mmHg"), "a": "55.5", "b": "1"})],
+        "Clausius-Clapeyron": [Form("Two point", "ln(P2/P1) = (ΔHvap/R)(1/T1 − 1/T2)", [
+            F("p1", "P1", units=PRES), F("t1", "T1", units=TEMP), F("p2", "P2", units=PRES),
+            F("t2", "T2", units=TEMP), F("dh", "ΔHvap", units=ENERGY)],
+            two_point("p1", "p2", "dh", ("P2", "atm", "ΔHvap")),
+            {"p1": "1", "t1": "373.15", "t2": "363.15", "dh": "40.7"}, ["p2", "dh", "t2"])],
+        "Calorimetry": [P("q = mcΔT", "q = m·c·ΔT", [
+            ("q", "q, J", None, 1, "J"), ("m", "Mass, g", None, -1, "g"),
+            ("c", "c, J/(g·°C)", None, -1, "J/(g·°C)"), ("dt", "ΔT = Tf − Ti, °C", None, -1, "°C")],
+            {"m": "100", "c": "4.184", "dt": "5"})],
+        "ΔH and ΔU": [
+            Form("ΔH = ΔU + ΔnRT", "ΔH = ΔU + Δn(gas)·R·T", [F("dh", "ΔH, kJ"), F("du", "ΔU, kJ"),
+                 F("dn", "Δn gas, mol"), TT], delta_h, {"du": "-100", "dn": "1", "t": "298"}, ["dh", "du"]),
+            Form("First law", "ΔU = q + w", [F("q", "q (heat in), kJ"), F("w", "w (work on system), kJ")],
+                 lambda v: f"ΔU = {g(ce.first_law(v['q'], v['w']))} kJ", {"q": "50", "w": "-20"})],
+    },
+    "Electrochemistry": {
+        "Nernst": [Form("Nernst", "E = E° − (RT/nF) ln Q", [F("e0", "E°, V"), F("n", "Electrons n"),
+            F("q", "Q (no units)"), T], lambda v: f"E = {g(ce.nernst(v['e0'], v['n'], v['q'], v['t']))} V",
+            {"e0": "1.10", "n": "2", "q": "10", "t": "298.15"}),
+            Form("25 °C shortcut", "E = E° − (0.05916/n)·log Q",
+            [F("e0", "E°, V"), F("n", "Electrons n"), F("q", "Q")],
+            lambda v: f"E = {g(ce.nernst_25(v['e0'], v['n'], v['q']))} V",
+            {"e0": "1.10", "n": "2", "q": "10"})],
+        "ΔG° and E°": [Form("ΔG = −nFE", "ΔG° = −n·F·E°", [F("dg", "ΔG°, kJ/mol"), F("n", "Electrons n"),
+            F("e", "E°, V")], dg_cell, {"n": "2", "e": "1.10"}, ["dg", "e"])],
+        "E° and K": [Form("E and K", "E° = (RT/nF)·ln K", [F("e", "E°, V"), F("n", "Electrons n"),
+            F("k", "K"), TT], e_and_k, {"n": "2", "k": "1e10", "t": "298.15"}, ["e", "k"])],
+        "Concentration cell": [Form("Concentration cell", "E = (RT/nF)·ln(high ÷ low)", [
+            F("high", "Concentrated side", units=CONC), F("low", "Dilute side", units=CONC),
+            F("n", "Electrons n"), TT], conc_cell, {"high": "1", "low": "0.01", "n": "2", "t": "298.15"})],
+    },
+    "Kinetics": {
+        "Rate law": [
+            Form("Use the rate law", "rate = k[A]ᵐ[B]ⁿ", [F("rate", "Rate, M/s"), F("k", "k (units depend on order)"),
+                 F("a", "[A]", units=CONC), F("b", "[B]", units=CONC), F("m", "Order m (of A)"),
+                 F("n", "Order n (of B)")], rate,
+                 {"k": "2", "a": "0.1", "b": "0.2", "m": "2", "n": "1"}, ["rate", "k", "a", "b"]),
+            Form("Orders from experiments", "data: [A],[B]:rate ; next experiment",
+                 [F("data", "Experiments (M, M/s)", "text")], orders,
+                 {"data": "0.1,0.1:0.002; 0.2,0.1:0.008; 0.1,0.2:0.004"})],
+        "Arrhenius": [
+            Form("Exponential", "k = A·e^(−Ea/RT)", [F("k", "k (same units as A)"), F("a", "A (same units as k)"),
+                 F("ea", "Ea", units=ENERGY), T], arr_exp,
+                 {"a": "1e13", "ea": "75", "t": "300"}, ["k", "a", "ea", "t"]),
+            Form("Linearized", "ln k = −(Ea/R)(1/T) + ln A", [F("data", "T (K):k ; ...", "text")],
+                 arr_line, {"data": "300:0.001; 310:0.002; 320:0.0039"}),
+            Form("Two temperatures", "ln(k2/k1) = (Ea/R)(1/T1 − 1/T2)", [F("k1", "k1 (same units as k2)"),
+                 F("t1", "T1", units=TEMP), F("k2", "k2 (same units as k1)"), F("t2", "T2", units=TEMP),
+                 F("ea", "Ea", units=ENERGY)], arr_two,
+                 {"k1": "0.001", "t1": "300", "k2": "0.002", "t2": "310"},
+                 ["ea", "k2", "t2", "k1", "t1"])],
+        "Half-life": [
+            Form("First order", "t½ = ln 2 ÷ k      [A] = [A]₀·e^(−kt)", order_fields("s⁻¹"), half(1),
+                 {"k": "0.05", "a0": "1", "time": "30"}),
+            Form("Zero order", "t½ = [A]₀ ÷ 2k      [A] = [A]₀ − kt", order_fields("M/s"), half(0),
+                 {"k": "0.05", "a0": "1"}),
+            Form("Second order", "t½ = 1 ÷ k[A]₀      1/[A] = 1/[A]₀ + kt", order_fields("M⁻¹·s⁻¹"), half(2),
+                 {"k": "0.05", "a0": "1"})],
+        "Integrated rate law": [integrated(1, "ln[A]t = ln[A]₀ − kt", "s⁻¹"),
+                                    integrated(0, "[A]t = [A]₀ − kt", "M/s"),
+                                    integrated(2, "1/[A]t = 1/[A]₀ + kt", "M⁻¹·s⁻¹")],
+        "Enzyme kinetics": [
+            Form("Michaelis-Menten", "v = Vmax[S] ÷ (Km + [S])", [F("v", "v, M/s"), F("vmax", "Vmax, M/s"),
+                 F("km", "Km", units=CONC), F("s", "[S]", units=CONC)], menten,
+                 {"vmax": "10", "km": "2", "s": "2"}, ["v", "vmax", "km", "s"]),
+            Form("Lineweaver-Burk", "1/v = (Km/Vmax)(1/[S]) + 1/Vmax", [F("data", "[S]:v ; ...", "text")],
+                 lineweaver, {"data": "1:3.33; 2:5; 4:6.67"})],
+    },
+    "Bonds": {
+        "Degrees of unsaturation": [Form("DoU", "(2C + 2 + N − H − X) ÷ 2",
+            [F("f", "Molecular formula", "text")],
+            lambda v: f"Degrees of unsaturation: {g(ce.degree_of_unsaturation(v['f']))}", {"f": "C6H6"})],
+        "Bond polarity": [Form("Polarity", "ΔEN = |EN(1) − EN(2)|",
+            [F("e1", "Element 1", "text"), F("e2", "Element 2", "text")], polarity,
+            {"e1": "H", "e2": "Cl"})],
+        "Dipole (rough estimate)": [Form("Dipole", "μ = Σ charge × position", [F("s", "SMILES", "text")],
+            lambda v: f"About {ce.dipole_estimate(v['s'].strip()):.1f} D (comparison only)", {"s": "O"})],
+    },
+    "Light and lab": {
+        "Photon energy": [
+            P("E = hν", "E = h·ν", [("e", "E, J", None, 1, "J"), ("f", "ν, Hz", None, -1, "Hz")],
+              {"f": "5e14"}, ce.H),
+            P("E = hc/λ", "E = h·c ÷ λ", [("e", "E, J", None, 1, "J"), ("w", "λ", LENGTH, 1, "m")],
+              {"w": "500"}, ce.H * ce.C_LIGHT),
+            P("c = λν", "c = λ·ν", [("w", "λ", LENGTH, 1, "m"), ("f", "ν, Hz", None, 1, "Hz")],
+              {"f": "5e14"}, ce.C_LIGHT)],
+        "Retention factor": [P("Rf", "Rf = spot distance ÷ solvent distance", [
+            ("rf", "Rf", None, 1, ""), ("spot", "Spot distance, cm", None, -1, "cm"),
+            ("front", "Solvent front, cm", None, 1, "cm")], {"spot": "2.4", "front": "6"})],
+        "Beer-Lambert": [Form("Beer-Lambert", "A = ε·l·c", [F("a", "Absorbance A"),
+            F("e", "ε, L/(mol·cm)"), F("l", "Path length, cm"), F("c", "Concentration", units=CONC)],
+            beer, {"a": "0.5", "e": "100", "l": "1"}, ["c", "a", "e", "l"])],
+    },
+}
+
+
+def run(form, raw, target=None):
+    """raw: {key: (text, unit)}. Returns (answer or None, {bad key: why})."""
+    values, bad = {"_target": target}, {}
+    for f in form["fields"]:
+        key = f["key"]
+        if key == target:
+            values[key] = None
+            continue
+        text, unit = raw.get(key, ("", ""))
+        missing = not all(s.strip() for s in text) if f["kind"] == "eq" else not text.strip()
+        if f["kind"] == "eq":
+            values[key] = f"{text[0]} -> {text[1]}"
+        elif f["kind"] == "num" and not missing:
+            try:
+                scale, offset = f["units"][unit] if isinstance(f["units"], dict) else (1, 0)
+                values[key] = float(text) * scale + offset
+            except ValueError:
+                bad[key] = "is not a number"
+        else:
+            values[key] = None if f["kind"] == "num" else text
+        if missing and not f["optional"]:
+            bad[key] = "is missing"
+        values[key + "_unit"] = unit
+    return (None, bad) if bad else (form["solve"](values), bad)
+
+
+def example_raw(form):
+    raw = {}
+    for f in form["fields"]:
+        value = form["example"].get(f["key"])
+        unit = next(iter(f["units"]), "") if f["units"] else ""
+        if f["kind"] == "choice":
+            value = value or f["choices"][0]
+        if f["kind"] == "num" and isinstance(value, tuple):
+            value, unit = value
+        raw[f["key"]] = (value or ("", "") if f["kind"] == "eq" else value or "", unit)
+    return raw
+
+
+def example_text(form):
+    raw = example_raw(form)
+    target = form["targets"][0] if form["targets"] else None
+    given = []
+    for f in form["fields"]:
+        text, unit = raw[f["key"]]
+        if f["key"] != target and any(text):
+            shown = " → ".join(text) if f["kind"] == "eq" else f"{text} {unit}".strip()
+            given.append(f"{f['label']}: {shown}")
+    answer, _ = run(form, raw, target)
+    return "Example   " + "  ·  ".join(given) + "\nGives   " + "  |  ".join(filter(None, answer.split("\n")))
+
+
+BG, OK, BAD, BAD_BG = "#ffffff", EDGE, "#d11f1f", "#ffe3e3"
+
+
+class ChemCalculatorsPanel(tk.Frame):
+    title, catalog = "Chemistry calculators", CALCULATORS
+
+    def __init__(self, parent, open_acid_base=None):
+        """open_acid_base: optional callback that shows the pH and titration panel."""
+        super().__init__(parent, bg=BG, width=100, height=100)
+        self.grid_propagate(False)
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(1, weight=1)
+        tk.Label(self, text=self.title, bg=PURPLE, fg="white", anchor="w", padx=12,
+                 pady=6, font=("Helvetica", 13, "bold")).grid(row=0, column=0, columnspan=2, sticky="ew")
+        # everything below the title scrolls, so nothing is cut off in a short window
+        view = tk.Canvas(self, bg=BG, highlightthickness=0, width=50, height=50)
+        bar = ttk.Scrollbar(self, orient=tk.VERTICAL, command=view.yview)
+        view.config(yscrollcommand=bar.set)
+        view.grid(row=1, column=0, sticky="nsew")
+        bar.grid(row=1, column=1, sticky="ns")
+        body = tk.Frame(view, bg=BG, padx=12, pady=6)
+        window = view.create_window(0, 0, window=body, anchor="nw")
+        body.columnconfigure(0, weight=1)
+        body.bind("<Configure>", lambda _e: view.config(scrollregion=view.bbox("all")))
+
+        def resize(e):
+            view.itemconfig(window, width=e.width)
+            self.example.config(wraplength=max(200, e.width - 50))
+            self.equation.config(wraplength=max(200, e.width - 50))
+
+        view.bind("<Configure>", resize)
+        wheel = lambda e: view.yview_scroll(-1 if e.num == 4 or e.delta > 0 else 1, "units")
+        for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.bind("<Enter>", lambda _e, s=seq: self.bind_all(s, wheel), add="+")
+            self.bind("<Leave>", lambda _e, s=seq: self.unbind_all(s), add="+")
+
+        top = tk.Frame(body, bg=BG)
+        top.grid(sticky="ew")
+
+        def box(parent, values, command, **grid):
+            combo = ttk.Combobox(parent, values=values, state="readonly", font=UI_FONT, width=14)
+            combo.grid(sticky="ew", padx=2, pady=2, **grid)
+            combo.bind("<<ComboboxSelected>>", lambda _e: command())
+            return combo
+
+        self.category, self.tabs = tk.StringVar(), {}
+        for i, name in enumerate(self.catalog):
+            tab = tk.Radiobutton(top, text=name, value=name, variable=self.category,
+                                 command=self.show_category, indicatoron=False, relief=tk.FLAT,
+                                 bg=BAR, fg=INK, selectcolor=HOVER, activebackground=HOVER, pady=4)
+            alone = i == len(self.catalog) - 1 and i % 3 == 0  # a single last box fills its row
+            tab.grid(row=i // 3, column=i % 3, columnspan=3 if alone else 1, sticky="ew", padx=1, pady=1)
+            self.tabs[name] = tab
+        top.columnconfigure((0, 1, 2), weight=1, uniform="tab")
+        self.choice = box(top, [], self.show_calculator, row=len(self.tabs), column=0, columnspan=3)
+        self.link = None
+        if open_acid_base:
+            self.link = tk.Button(top, text="pH, buffers and titration →", command=open_acid_base,
+                                  relief=tk.FLAT, bg=CARD, fg=PURPLE)
+            self.link.grid(row=len(self.tabs) + 1, column=0, columnspan=3, sticky="e")
+        self.equation = tk.Label(body, bg=CARD, fg=PURPLE, font=("Helvetica", 15, "bold"), pady=8)
+        self.equation.grid(sticky="ew", pady=6)
+        picks = tk.Frame(body, bg=BG)
+        picks.grid(sticky="ew")
+        picks.columnconfigure((1, 3), weight=1)
+        self.form_label = tk.Label(picks, text="Equation", bg=BG)
+        self.form_label.grid(row=0, column=0)
+        self.form_box = box(picks, [], self.show_form, row=0, column=1)
+        self.target_label = tk.Label(picks, text="Solve for", bg=BG)
+        self.target_label.grid(row=0, column=2, padx=(8, 0))
+        self.target_box = box(picks, [], self.show_fields, row=0, column=3)
+        self.example = tk.Label(body, bg="#fff8e1", justify=tk.LEFT, anchor="w", padx=8, pady=5)
+        self.example.grid(sticky="ew", pady=6)
+        self.form = tk.Frame(body, bg=BG)
+        self.form.grid(sticky="ew")
+        self.form.columnconfigure(1, weight=1)
+        tk.Button(body, text="Calculate", command=self.calculate, bg=PURPLE, fg="white",
+                  activebackground=EDGE, relief=tk.FLAT, font=("Helvetica", 11, "bold"),
+                  padx=18, pady=3).grid(sticky="e", pady=6)
+        self.output = tk.Text(body, height=6, width=20, wrap=tk.WORD, font=UI_FONT, bg=CARD,
+                              relief=tk.FLAT, padx=8, pady=6, highlightthickness=1,
+                              highlightbackground=EDGE, state=tk.DISABLED)
+        self.output.grid(sticky="ew")
+        self.category.set(next(iter(self.catalog)))
+        self.show_category()
+
+    def show_category(self):
+        if self.link:
+            wanted = self.category.get() == "Equilibria"
+            self.link.grid() if wanted else self.link.grid_remove()
+        names = list(self.catalog[self.category.get()])
+        self.choice.config(values=names, height=len(names))
+        self.choice.current(0)
+        self.show_calculator()
+
+    def show_calculator(self):
+        self.forms = self.catalog[self.category.get()][self.choice.get()]
+        self.form_box.config(values=[f["name"] for f in self.forms])
+        self.form_box.current(0)
+        for widget in (self.form_label, self.form_box):
+            widget.grid() if len(self.forms) > 1 else widget.grid_remove()
+        self.show_form()
+
+    def show_form(self):
+        self.current = self.forms[self.form_box.current()]
+        targets = self.current["targets"]
+        for widget in (self.target_label, self.target_box):
+            widget.grid() if targets else widget.grid_remove()
+        if targets:
+            names = {f["key"]: f["label"] for f in self.current["fields"]}
+            self.target_box.config(values=[names[t] for t in targets])
+            self.target_box.current(0)
+        self.equation.config(text=self.current["equation"])
+        self.example.config(text=example_text(self.current))
+        self.show_fields()
+
+    def target(self):
+        targets = self.current["targets"]
+        return targets[self.target_box.current()] if targets else None
+
+    def entry(self, parent, **grid):
+        e = tk.Entry(parent, font=UI_FONT, width=10, relief=tk.FLAT, highlightthickness=2,
+                     highlightbackground=OK, highlightcolor=PURPLE)
+        e.grid(sticky="ew", ipady=3, **grid)
+        e.bind("<Return>", lambda _e: self.calculate())
+        e.bind("<Key>", lambda _e: e.config(bg=BG, highlightbackground=OK), add="+")
+        return e
+
+    def show_fields(self):
+        for child in self.form.winfo_children():
+            child.destroy()
+        self.inputs, row = {}, 0
+        for f in self.current["fields"]:
+            if f["key"] == self.target():
+                continue
+            if f["kind"] == "eq":
+                sides = tk.Frame(self.form, bg=BG)
+                sides.grid(row=row, column=0, columnspan=3, sticky="ew")
+                sides.columnconfigure((0, 2), weight=1, uniform="side")
+                for col, name in ((0, "Reactants"), (2, "Products")):
+                    tk.Label(sides, text=name, bg=BG, anchor="w").grid(row=0, column=col, sticky="w")
+                tk.Label(sides, text="→", bg=BG, fg=PURPLE, font=("Helvetica", 18)).grid(row=1, column=1, padx=6)
+                self.inputs[f["key"]] = ([self.entry(sides, row=1, column=c) for c in (0, 2)], None)
+                row += 1
+                continue
+            tk.Label(self.form, text=f["label"], bg=BG, anchor="w").grid(row=row, column=0, sticky="w")
+            unit = None
+            if f["kind"] == "choice":
+                widget = ttk.Combobox(self.form, values=f["choices"], state="readonly", font=UI_FONT)
+                widget.current(0)
+                widget.grid(row=row, column=1, columnspan=2, sticky="ew", padx=(8, 0), pady=2)
+            else:
+                widget = self.entry(self.form, row=row, column=1, padx=(8, 0), pady=2)
+                if f["units"]:
+                    unit = ttk.Combobox(self.form, values=list(f["units"]), state="readonly", width=9)
+                    unit.current(0)
+                    unit.grid(row=row, column=2, padx=(4, 0))
+            self.inputs[f["key"]] = ([widget], unit)
+            row += 1
+        self.show("")
+
+    def calculate(self):
+        raw = {}
+        for key, (widgets, unit) in self.inputs.items():
+            texts = [w.get() for w in widgets]
+            raw[key] = (texts if len(texts) == 2 else texts[0], unit.get() if unit else "")
+            for w in widgets:
+                if isinstance(w, tk.Entry) and not isinstance(w, ttk.Entry):
+                    w.config(bg=BG, highlightbackground=OK)
+        try:
+            answer, bad = run(self.current, raw, self.target())
+        except (ValueError, ZeroDivisionError, OverflowError) as exc:
+            self.show(f"⚠ {exc}", BAD)
+            return
+        for key in bad:
+            widgets = self.inputs[key][0]
+            for w in widgets:
+                if len(widgets) == 1 or not w.get().strip():
+                    w.config(bg=BAD_BG, highlightbackground=BAD)
+        if bad:
+            names = {f["key"]: f["label"] for f in self.current["fields"]}
+            self.show("\n".join(f"⚠ {names[k]} {why}." for k, why in bad.items()), BAD)
+        else:
+            self.show(answer)
+
+    def show(self, text, colour="#1f2933"):
+        self.output.config(state=tk.NORMAL, fg=colour)
+        self.output.delete("1.0", tk.END)
+        self.output.insert("1.0", text)
+        self.output.config(state=tk.DISABLED)
