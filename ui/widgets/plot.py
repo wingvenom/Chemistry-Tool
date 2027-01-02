@@ -4,10 +4,11 @@ Only lines, ovals, polygons, rectangles and text are used, so ui.theme.canvas_im
 """
 import math
 import tkinter as tk
+from tkinter import filedialog
 
 import numpy as np
 
-from ui.theme import EDGE, HAIRLINE, INK, MUTED, WHITE, font
+from ui.theme import EDGE, HAIRLINE, INK, MUTED, WHITE, canvas_image, font
 
 # Okabe–Ito based, so neighbours stay apart for colour-blind readers; shapes repeat the difference
 COLOURS = ("#4b2e83", "#d55e00", "#009e73", "#0072b2", "#b0447e", "#8a6d00")
@@ -52,6 +53,20 @@ def clip(x0, y0, x1, y1, box):
         if a > b:
             return None
     return x0 + a * dx, y0 + a * dy, x0 + b * dx, y0 + b * dy
+
+
+def save_picture(plot, say, name="graph.png"):
+    """Ask where to save a graph as PNG or JPEG. say(text, bad=False) reports how it went."""
+    path = filedialog.asksaveasfilename(defaultextension=".png", filetypes=[("PNG", "*.png"), ("JPEG", "*.jpg")],
+                                        initialfile=name)
+    if not path:
+        return
+    plot.delete("cursor")
+    try:
+        canvas_image(plot).save(path)
+        say(f"Saved {path}")
+    except Exception as exc:  # no Pillow, or a folder that can't be written
+        say(f"Save failed: {exc}", bad=True)
 
 
 class Plot(tk.Canvas):

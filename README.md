@@ -89,7 +89,7 @@ Panel tests open real windows, and are skipped when there is no display. On Linu
 | 2D sketcher | `editor2d.py`, `editor_extras.py` | Draw molecules, arrows and text |
 | 3D viewer | `viewer3d.py` | Turn, spin and zoom the 3D model |
 | Chair panel | `panels/conformers.py` | Ring conformations |
-| Periodic table | `panels/ptable.py` | Element data, isotopes, colouring by property |
+| Periodic table | `panels/ptable.py`, `widgets/electron_view.py`, `widgets/isotope_view.py` | Element data, colouring by property. Tabs on the right: electron shells, orbitals, Z_eff and ionic radii for atoms and ions; isotopes |
 | Chemistry calculators | `panels/chem_calculators.py` | See below |
 | Acids and bases | `panels/acid_base.py` | pH and buffer calculators, pKa and pKb inspectors, equilibrium, titration curve |
 | Lab | `panels/lab.py` | Bench calculators, graphs, calibration, safety data, timers |
@@ -109,7 +109,8 @@ Panel tests open real windows, and are skipped when there is no display. On Linu
 | Electrochemistry | Oxidation numbers, Redox reactions, Cell potential, Nernst, ΔG° and E°, E° and K, Concentration cell, Electrolysis |
 | Kinetics | Rate law, Arrhenius, Half-life, Integrated rate law, Enzyme kinetics |
 | Bonds | Degrees of unsaturation, Bond polarity, Dipole (rough estimate) |
-| Light and lab | Photon energy, Optical rotation, Retention factor, Beer-Lambert |
+| Atoms and nuclei | Nuclear decay (equations, and over time), Nuclear binding energy, Hydrogen spectrum |
+| Light | Photon energy, Photoelectric effect, Optical rotation, Beer-Lambert |
 
 **Acids and bases**
 
@@ -137,6 +138,9 @@ Panel tests open real windows, and are skipped when there is no display. On Linu
 | `equilibria.py` | ICE tables, solubility, Q and K |
 | `energetics.py`, `electrochem.py` | Gibbs free energy, ΔH and ΔU; Nernst, E° with ΔG° and K |
 | `rates.py`, `bonds.py` | Rate laws, Arrhenius, enzymes; bond polarity and dipoles |
+| `atoms.py` | Electron configurations, Slater's rules, hydrogen's lines, the photoelectric effect |
+| `nuclear.py` | Decay equations, decay over time, binding energy |
+| `element_data.py` | Element and isotope data, ionic radii and ionization energies, with their sources |
 | `formula_cards.py` | The fraction cards, electrolysis included, and how they are solved |
 | `common.py` | Constants, unit tables and helpers the calculators share |
 | `thermo.py`, `phases.py` | Reaction enthalpy and Hess's law; heating curves and phase diagrams |

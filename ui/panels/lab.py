@@ -17,13 +17,12 @@ from engines import calc_engine as ce
 from engines import lab_engine as lab
 from engines import safety
 from engines import table_import as ti
-from ui.panels.chem_calculators import BAD, BAD_BG, BG, CALCULATORS, CONC, OK, VOL, ChemCalculatorsPanel, F, Form, g
+from ui.panels.chem_calculators import BAD, BAD_BG, BG, CALCULATORS, CARDS, CONC, OK, VOL, ChemCalculatorsPanel, F, Form, P, g
 from ui.panels.widgets import Debounce
-from ui.theme import (CARD, EDGE, ERROR, HOVER, INK, LINK, MUTED, NOTE, PURPLE, SUCCESS, UI_FONT, WARN, WHITE, canvas_image,
-                      font)
+from ui.theme import (CARD, EDGE, ERROR, HOVER, INK, LINK, MUTED, NOTE, PURPLE, SUCCESS, UI_FONT, WARN, WHITE, font)
 from ui.widgets.flow import Choices, Flow, Page, fit
 from ui.widgets.importer import Importer
-from ui.widgets.plot import COLOURS, Plot
+from ui.widgets.plot import COLOURS, Plot, save_picture
 from ui.widgets.timers import TimerBoard, TimerView
 
 
@@ -149,7 +148,7 @@ CATALOG = {
             F("v", "Volume wanted (optional)", units=VOL, optional=True)], from_bottle,
             {"percent": "37", "density": "1.19", "mm": "HCl", "c": "1", "v": ("500", "mL")})],
         **reuse("Solutions", "Molarity and molality", "Buffer prep"),
-        **reuse("Light and lab", "Beer-Lambert"),
+        **reuse("Light", "Beer-Lambert"),
     },
     "Synthesis": {
         "Reagent table": [Form("Table", "equivalents = mmol ÷ mmol of the limiting reagent", [F("m", "Mass, mg"), F("mm", "Molar mass, g/mol")],
@@ -166,7 +165,9 @@ CATALOG = {
             F("vs", "Solvent in all", units=VOL, dropdown=True), F("n", "Split into how many"),
             F("m", "Amount to start, g (optional)", optional=True)], extraction,
             {"k": "4", "vw": ("100", "mL"), "vs": ("100", "mL"), "n": "2"})],
-        **reuse("Light and lab", "Retention factor"),
+        "Retention factor": [P("Rf", "Rf = spot distance ÷ solvent distance", [
+            ("rf", "Rf", None, 1, ""), ("spot", "Spot distance, cm", None, -1, "cm"),
+            ("front", "Solvent front, cm", None, 1, "cm")], {"spot": "2.40", "front": "6.00"})],
     },
     "Statistics": {
         "Replicates": [Form("Mean and spread", "mean ± t × s ÷ √n", [DATA, LEVEL], replicates, {"data": SPREAD})],
@@ -1421,6 +1422,7 @@ class LabPanel(ChemCalculatorsPanel):
     title, catalog, chooser, unit_buttons = "Lab", CATALOG, Choices, 3
     widgets = {("Unit converter", "Units"): UnitCard, ("Concentration converter", "Concentration"): ConcentrationCard,
                ("Error propagation", "Propagation"): UncertaintyCard, ("Reagent table", "Table"): ReagentCard}
+    cards = {**CARDS, ("Retention factor", "Rf"): "rf"}
     VIEWS = {"graphs": ("Graphs", GraphView), "calibration": ("Calibration", CalibrationView),
              "safety": ("Safety", SafetyView), "timer": ("Timer", None)}
     ORDER = ("Convert", "Solutions", "Synthesis", "graphs", "calibration", "Statistics", "safety", "timer")
@@ -1496,13 +1498,4 @@ class LabPanel(ChemCalculatorsPanel):
                 return self.views[name].plot
 
     def save_plot(self, plot, say):
-        path = filedialog.asksaveasfilename(defaultextension=".png", filetypes=[("PNG", "*.png"), ("JPEG", "*.jpg")],
-                                            initialfile="graph.png")
-        if not path:
-            return
-        plot.delete("cursor")
-        try:
-            canvas_image(plot).save(path)
-            say(f"Saved {path}")
-        except Exception as exc:  # no Pillow, or a folder that can't be written
-            say(f"Save failed: {exc}", bad=True)
+        save_picture(plot, say)

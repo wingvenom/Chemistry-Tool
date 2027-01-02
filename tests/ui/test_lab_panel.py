@@ -56,8 +56,9 @@ def test_every_example_works(name, form):
 
 def test_reused_calculators_are_the_same_objects_and_nothing_left_the_calculator():
     assert panel.CATALOG["Solutions"]["Dilution"] is panel.CALCULATORS["Solutions"]["Dilution"]
-    for group, names in (("Solutions", 5), ("Stoichiometry", 3), ("Light and lab", 4)):
+    for group, names in (("Solutions", 5), ("Stoichiometry", 3), ("Light", 4)):
         assert len(calc.CALCULATORS[group]) == names
+    assert "Retention factor" in panel.CATALOG["Synthesis"] and "Retention factor" not in calc.CALCULATORS["Light"]
 
 
 def test_answers(lab):

@@ -148,6 +148,11 @@ TEMPLATES = {
     ("Degrees of unsaturation", "DoU"): "DoU of {f} = (2C + 2 + N − H − X + charge) ÷ 2",
     ("Bond polarity", "Polarity"): "ΔEN = |EN({e1}) − EN({e2})|",
     ("Dipole (rough estimate)", "Dipole"): "Gasteiger charges on a 3D model of {s}, then μ = Σ q·r",
+    ("Nuclear decay", "Decay equation"): "{nuclide} by {mode}: mass numbers and charges must add up to the same on both sides",
+    ("Nuclear decay", "Decay over time"): "{left} = {start} × (1/2)^({time} ÷ {half})",
+    ("Nuclear binding energy", "Mass defect"): "mass defect of {nuclide} = mass of its separate parts − mass of the atom",
+    ("Hydrogen spectrum", "Energy levels"): "ΔE = −13.598 eV × (1 ÷ {end}² − 1 ÷ {start}²)",
+    ("Photoelectric effect", "Photoelectric effect"): "KE(max) = photon energy of {light} {light_unit} light − {work} eV",
     ("Photon energy", "E = hν"): "{e} = 6.6261e-34 × {f}",
     ("Photon energy", "E = hc/λ"): "{e} = 6.6261e-34 × 2.9979e8 ÷ {w}",
     ("Photon energy", "c = λν"): "2.9979e8 = {w} × {f}",
@@ -251,9 +256,31 @@ def _extra(calc: str, form: str, v: dict) -> tuple[list[str], tuple, dict]:
         from engines import lab_engine
         found = lab_engine.extraction(v["k"], v["vw"], v["vs"], v["n"])
         steps, table = list(found.steps), found.table
+    elif calc in ("Nuclear decay", "Nuclear binding energy", "Hydrogen spectrum", "Photoelectric effect"):
+        steps = list(atom_result(calc, form, v)[1])
     elif calc in ("Enthalpy of reaction", "Heating curve", "Phase diagram"):
         steps, meta = _thermo(calc, form, v)
     return steps, table, meta
+
+
+def atom_result(calc: str, form: str, v: dict) -> tuple[str, tuple[str, ...]]:
+    """(answer, working) from engines.atoms or engines.nuclear for values typed into the plain boxes."""
+    from engines import atoms, nuclear  # here, so the other calculators start without the isotope table
+    if form == "Decay over time":
+        target = v["_target"]
+        half = v["half"] if v["half"] is not None or target == "half" else nuclear.half_life(v["nuclide"])
+        value, steps = nuclear.decay_solve(target, half, v["start"], v["left"], v["time"])
+        name = {"left": "Amount left", "time": "Time passed", "start": "Starting amount", "half": "Half-life"}[target]
+        return f"{name} = {nuclear.show_time(value) if target in ('time', 'half') else _n(value)}", steps
+    if calc == "Nuclear decay":
+        found = nuclear.decay(v["nuclide"], v["mode"])
+    elif calc == "Nuclear binding energy":
+        found = nuclear.binding(v["nuclide"])
+    elif calc == "Hydrogen spectrum":
+        found = atoms.hydrogen_line(v["start"], v["end"])
+    else:
+        found = atoms.photoelectric_from(v["light"], v["light_unit"], v["work"])
+    return found.answer, found.steps
 
 
 def aqueous_result(calc: str, form: str, v: dict):

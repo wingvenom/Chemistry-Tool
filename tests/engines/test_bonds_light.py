@@ -1,4 +1,4 @@
-"""Bonds, and Light and lab: unsaturation, polarity, dipoles, Beer-Lambert, optical rotation."""
+"""Bonds, and Light: unsaturation, polarity, dipoles, Beer-Lambert, optical rotation."""
 import pytest
 from rdkit import Chem
 

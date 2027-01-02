@@ -13,7 +13,7 @@ from ui.panels import acid_base, chem_calculators as panel  # noqa: E402
 # ---------- the catalogue ----------
 SOURCE = (ROOT / "ui" / "panels" / "chem_calculators.py").read_text(encoding="utf-8")
 ORDER = ["Equations", "Stoichiometry", "Solutions", "Gases", "Equilibria", "Thermodynamics",
-         "Electrochemistry", "Kinetics", "Bonds", "Light and lab"]
+         "Electrochemistry", "Kinetics", "Bonds", "Atoms and nuclei", "Light"]
 FORMS = [(group, name, form) for catalog in (panel.CALCULATORS, acid_base.CATALOG)
          for group, calculators in catalog.items()
          for name, forms in calculators.items() for form in forms]

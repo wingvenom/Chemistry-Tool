@@ -2,7 +2,9 @@
 import tkinter as tk
 from tkinter import ttk
 
+from engines import atoms
 from engines import calc_engine as ce
+from engines import nuclear
 from engines import phases
 from engines import redox
 from engines.calc_engine import CONC, ENERGY, ENTROPY, LENGTH, MASS, PRES, TEMP, TIME, VOL
@@ -390,6 +392,10 @@ def in_water(calc, form):
     return lambda v: ce.aqueous_result(calc, form, v).answer
 
 
+def in_atoms(calc, form):
+    return lambda v: ce.atom_result(calc, form, v)[0]
+
+
 def composition(v):
     rows = ce.percent_composition(v["formula"])
     sample = v["sample"]
@@ -682,7 +688,23 @@ CALCULATORS = {
         "Dipole (rough estimate)": [Form("Dipole", "μ = Σ charge × position", [F("s", "SMILES", "text")],
             lambda v: f"About {ce.dipole_estimate(v['s'].strip()):.1f} D (comparison only)", {"s": "O"})],
     },
-    "Light and lab": {
+    "Atoms and nuclei": {
+        "Nuclear decay": [
+            Form("Decay equation", "parent → daughter + what is given off", [
+                 F("nuclide", "Nuclide", "text"), F("mode", "Decay", "choice", choices=list(nuclear.DECAYS))],
+                 in_atoms("Nuclear decay", "Decay equation"), {"nuclide": "U-238", "mode": "Alpha (α)"}),
+            Form("Decay over time", "N = N₀ × (1/2)^(t/t½)", [
+                 F("nuclide", "Nuclide", "text", optional=True), F("half", "Half-life (optional)", units=nuclear.DECAY_TIME, optional=True),
+                 F("start", "Starting amount"), F("left", "Amount left"), F("time", "Time passed", units=nuclear.DECAY_TIME)],
+                 in_atoms("Nuclear decay", "Decay over time"),
+                 {"nuclide": "C-14", "start": "100", "time": ("11400", "years")}, ["left", "time", "start", "half"])],
+        "Nuclear binding energy": [Form("Mass defect", "E = Δm × c²", [F("nuclide", "Nuclide", "text")],
+                                        in_atoms("Nuclear binding energy", "Mass defect"), {"nuclide": "He-4"})],
+        "Hydrogen spectrum": [Form("Energy levels", "E = −13.6 eV ÷ n²", [
+            F("start", "Electron starts at n"), F("end", "Electron ends at n")],
+            in_atoms("Hydrogen spectrum", "Energy levels"), {"start": "3", "end": "2"})],
+    },
+    "Light": {
         "Photon energy": [
             P("E = hν", "E = h·ν", [("e", "E, J", None, 1, "J"), ("f", "ν, Hz", None, -1, "Hz")],
               {"f": "5.00e14"}, ce.H),
@@ -690,6 +712,9 @@ CALCULATORS = {
               {"w": "532"}, ce.H * ce.C_LIGHT),
             P("c = λν", "c = λ·ν", [("w", "λ", LENGTH, 1, "m"), ("f", "ν, Hz", None, 1, "Hz")],
               {"f": "5.00e14"}, ce.C_LIGHT)],
+        "Photoelectric effect": [Form("Photoelectric effect", "KE(max) = hν − φ", [
+            F("light", "Wavelength or frequency", units=list(atoms.LIGHT_UNITS)), F("work", "Work function φ", units=atoms.WORK_UNITS)],
+            in_atoms("Photoelectric effect", "Photoelectric effect"), {"light": "400", "work": "2.28"})],
         "Optical rotation": [
             P("Specific rotation", "[α] = α ÷ (l·c)", [("sr", "[α], °", None, 1, "°"), ("obs", "Observed α, °", None, -1, "°"),
               ("l", "Path length", {"dm": (1, 0), "cm": (0.1, 0)}, 1, "dm"),
@@ -698,9 +723,6 @@ CALCULATORS = {
             Form("Enantiomeric excess", "% ee = 100 × [α] of the sample ÷ [α] of the pure one", [
                  F("obs", "[α] of the sample, °"), F("pure", "[α] of the pure enantiomer, °")], excess,
                  {"obs": "6.76", "pure": "13.52"})],
-        "Retention factor": [P("Rf", "Rf = spot distance ÷ solvent distance", [
-            ("rf", "Rf", None, 1, ""), ("spot", "Spot distance, cm", None, -1, "cm"),
-            ("front", "Solvent front, cm", None, 1, "cm")], {"spot": "2.40", "front": "6.00"})],
         "Beer-Lambert": [Form("Beer-Lambert", "A = ε·l·c", [F("a", "Absorbance A"),
             F("e", "ε, L/(mol·cm)"), F("l", "Path length, cm"), F("c", "Concentration", units=CONC)],
             beer, {"a": "0.500", "e": "125", "l": "1.00"}, ["c", "a", "e", "l"])],
@@ -849,7 +871,7 @@ CARDS = {("Solution prep", "Weigh a solid"): "solution_prep", ("Dilution", "Dilu
          ("Integrated rate law", "Second order"): "second_order",
          ("Enzyme kinetics", "Michaelis-Menten"): "michaelis",
          ("Photon energy", "E = hν"): "planck", ("Photon energy", "E = hc/λ"): "photon",
-         ("Photon energy", "c = λν"): "wave", ("Retention factor", "Rf"): "rf",
+         ("Photon energy", "c = λν"): "wave",
          ("Optical rotation", "Specific rotation"): "rotation",
          ("Henderson-Hasselbalch", "pH (acid buffer)"): "ph",
          ("Henderson-Hasselbalch", "pOH (base buffer)"): "poh",
@@ -861,7 +883,10 @@ TABLES = {("ICE table", "ICE"): "ice", ("Cell potential", "From the table"): "ce
           ("Enthalpy of reaction", "Heats of formation"): "FormationCard",
           ("Enthalpy of reaction", "Bond energies"): "BondCard", ("Enthalpy of reaction", "Hess's law"): "HessCard",
           ("Heating curve", "Heating curve"): "HeatingCard", ("Phase diagram", "Phase diagram"): "PhaseCard",
-          ("Salt solution", "pH"): "SaltCard"}
+          ("Salt solution", "pH"): "SaltCard",
+          ("Nuclear decay", "Decay equation"): "DecayCard", ("Nuclear decay", "Decay over time"): "DecayTimeCard",
+          ("Nuclear binding energy", "Mass defect"): "BindingCard", ("Hydrogen spectrum", "Energy levels"): "HydrogenCard",
+          ("Photoelectric effect", "Photoelectric effect"): "PhotoelectricCard"}
 
 
 def work_lines(steps):
@@ -1052,6 +1077,9 @@ class ChemCalculatorsPanel(tk.Frame):
         elif kind == "SaltCard":
             from ui.widgets.salt_card import SaltCard
             self.card = SaltCard(self.body, work_lines)
+        elif kind in ("DecayCard", "DecayTimeCard", "BindingCard", "HydrogenCard", "PhotoelectricCard"):
+            from ui.widgets import atom_cards
+            self.card = getattr(atom_cards, kind)(self.body, work_lines)
         elif kind in ("HeatingCard", "PhaseCard"):
             from ui.widgets import phase_cards
             self.card = getattr(phase_cards, kind)(self.body, work_lines)
