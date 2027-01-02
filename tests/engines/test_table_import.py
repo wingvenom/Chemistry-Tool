@@ -1,11 +1,9 @@
 """Finding the numbers in instrument exports laid out in different ways."""
-import pathlib
 import sys
 
 import pytest
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from engines import table_import as ti  # noqa: E402
+from engines import table_import as ti
 
 UV_VIS = """Instrument:,UV-1800
 Date,2026-11-03

@@ -1,17 +1,15 @@
 """The Lab panel, graph, drag-bar importer and timers, driven the way a person would."""
 import math
-import pathlib
 import sys
 import types
 
 import numpy as np
 import pytest
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
 tk = pytest.importorskip("tkinter")
 from engines import safety  # noqa: E402
 from engines import table_import as ti  # noqa: E402
+from tests.helpers import wait  # noqa: E402
 from ui.panels import chem_calculators as calc  # noqa: E402
 from ui.panels import lab as panel  # noqa: E402
 from ui.widgets import timers  # noqa: E402
@@ -23,24 +21,13 @@ EXPORT = "Title,A\nWhen,2026-01-02\n\nTime,Signal,SD\n" + "".join(f"{i},{i * i},
 
 
 @pytest.fixture
-def root():
-    try:
-        window = tk.Tk()
-    except tk.TclError:
-        pytest.skip("no display")
-    window.geometry("1100x700")
-    window.errors = []
-    window.report_callback_exception = lambda *a: window.errors.append(a[1])
-    yield window
-    assert not window.errors
-    window.destroy()
-
-
-def wait(root, ms=20):
-    done = tk.BooleanVar(root)
-    root.after(ms, lambda: done.set(True))
-    root.wait_variable(done)
-    root.update()
+def root(root):
+    """The shared window, failing the test if any callback raised."""
+    root.geometry("1100x700")
+    root.errors = []
+    root.report_callback_exception = lambda *a: root.errors.append(a[1])
+    yield root
+    assert not root.errors
 
 
 def give_keyboard(root, widget):

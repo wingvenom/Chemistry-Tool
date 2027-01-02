@@ -1,29 +1,8 @@
 """Site detection, most acidic/basic choice, equilibrium direction and fallbacks."""
-import pathlib
-import sys
-
 import pytest
-from rdkit import Chem
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from engines import acid_base_engine as ab  # noqa: E402
-
-
-def drawing(smiles):
-    """The same atom dicts and bond list the 2D editor keeps."""
-    mol = Chem.MolFromSmiles(smiles)
-    Chem.Kekulize(mol, clearAromaticFlags=True)
-    atoms = [{"x": 40.0 * i, "y": 0.0, "el": a.GetSymbol(), "q": a.GetFormalCharge()}
-             for i, a in enumerate(mol.GetAtoms())]
-    bonds = [[b.GetBeginAtomIdx(), b.GetEndAtomIdx(), int(b.GetBondTypeAsDouble())]
-             for b in mol.GetBonds()]
-    return atoms, bonds
-
-
-def one(smiles):
-    molecules = ab.analyze(*drawing(smiles))
-    assert len(molecules) == 1 and not molecules[0].error, molecules
-    return molecules[0]
+from engines import acid_base_engine as ab
+from tests.helpers import drawing, one
 
 
 @pytest.mark.parametrize("smiles, pka", [

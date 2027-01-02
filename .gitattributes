@@ -1,0 +1,17 @@
+# Text files are stored and checked out with LF on every computer, whatever core.autocrlf says.
+* text=auto eol=lf
+
+# Windows scripts need CRLF to run reliably.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Never touch these.
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.xlsx binary
+*.pdf  binary
+*.zip  binary

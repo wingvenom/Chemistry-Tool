@@ -1,13 +1,10 @@
 """Functional groups and copy/paste."""
 import math
-import pathlib
-import sys
 import types
 
 import pytest
 from rdkit import Chem
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from engines import acid_base_engine as ab  # noqa: E402
 from engines import groups  # noqa: E402
 from ui.editor_extras import Editor2DExtras  # noqa: E402

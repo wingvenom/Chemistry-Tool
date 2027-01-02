@@ -1,14 +1,11 @@
 """The safety lookup, against a saved copy of the shape PubChem answers with. Never goes online."""
 import io
 import json
-import pathlib
-import sys
 import urllib.error
 
 import pytest
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from engines import safety  # noqa: E402
+from engines import safety
 
 
 def strings(name, *texts, ref=1, marks=()):

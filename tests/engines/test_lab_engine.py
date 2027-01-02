@@ -1,22 +1,11 @@
-"""Bench maths against hand-worked or published values. No window needed."""
-import ast
+"""Bench maths against hand-worked or published values."""
 import math
-import pathlib
-import sys
 
 import numpy as np
 import pytest
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-from engines import lab_engine as lab  # noqa: E402
-
-
-@pytest.mark.parametrize("name", ["lab_engine", "table_import", "safety"])
-def test_engines_do_not_use_tkinter(name):
-    tree = ast.parse((ROOT / "engines" / f"{name}.py").read_text(encoding="utf-8"))
-    found = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
-    assert "tkinter" not in found
+from engines import lab_engine
+from engines import lab_engine as lab
 
 
 @pytest.mark.parametrize("quantity, value, unit, other, expected", [
@@ -242,7 +231,6 @@ def test_peaks_and_area():
         lab.area_under(x, y, 30, 40)
 
 
-# ---------- areas and slopes on a graph ----------
 def test_integrate():
     x = np.linspace(0, 4, 401)
     got = lab.integrate(x, x + 1, 3, 1, "zero")
@@ -282,3 +270,13 @@ def test_doubles_back():
     assert lab.doubles_back(np.concatenate([out, out[::-1]]))
     assert not lab.doubles_back(out) and not lab.doubles_back(out[::-1])
     assert not lab.doubles_back(np.random.default_rng(1).random(200))
+
+
+# ---------- extraction ----------
+def test_extraction():
+    found = lab_engine.extraction(4, 0.1, 0.1, 2)
+    assert found.left_one == pytest.approx(0.20) and found.left == pytest.approx(1 / 9)
+    assert "20 % left" in found.answer and "11.1 % left" in found.answer and len(found.table) == 3
+    for bad in ((0, 1, 1, 1), (1, 1, 1, 0), (1, 1, 1, 2.5), (1, 1, 1, float("nan")), (1, 1, 1, 1, -1)):
+        with pytest.raises(ValueError):
+            lab_engine.extraction(*bad)

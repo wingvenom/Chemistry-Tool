@@ -1,26 +1,17 @@
 """The inspector follows the drawing, edits it and unsubscribes (needs a display)."""
-import pathlib
-import sys
-import tkinter as tk
 from types import SimpleNamespace
 
 import pytest
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from engines import acid_base_engine as ab  # noqa: E402
-from ui.panels.acid_base import AcidBasePanel  # noqa: E402
-from ui.panels.pka_inspector import LocalModel, PkaInspector  # noqa: E402
+from engines import acid_base_engine as ab
+from ui.panels.acid_base import AcidBasePanel
+from ui.panels.pka_inspector import LocalModel, PkaInspector
 
 
 @pytest.fixture
-def root():
-    try:
-        window = tk.Tk()
-    except tk.TclError:
-        pytest.skip("no display")
-    window.geometry("640x760")
-    yield window
-    window.destroy()
+def root(root):
+    root.geometry("640x760")
+    return root
 
 
 def settle(root, view):

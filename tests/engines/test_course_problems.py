@@ -1,13 +1,9 @@
 """Acid-base questions from UW CHEM 237 and 239 keys (Autumn 2023, Spring 2024)."""
-import pathlib
-import sys
-
 import pytest
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from engines import acid_base_engine as ab  # noqa: E402
-from test_acid_base_engine import one, drawing  # noqa: E402
+from engines import acid_base_engine as ab
+from tests.helpers import drawing, one
+
 
 acid = lambda s: one(s).most_acidic.pka
 base = lambda s: one(s).most_basic.pka

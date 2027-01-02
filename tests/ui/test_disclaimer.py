@@ -1,26 +1,10 @@
 """Startup agreement: asked on every start, and what declining does."""
-import pathlib
-import sys
 import tkinter as tk
 
 import pytest
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-import app  # noqa: E402
-from ui.dialogs import disclaimer as d  # noqa: E402
-
-
-@pytest.fixture
-def root():
-    try:
-        window = tk.Tk()
-    except tk.TclError:
-        pytest.skip("no display")
-    yield window
-    try:
-        window.destroy()
-    except tk.TclError:
-        pass  # a test already closed it
+import app
+from ui.dialogs import disclaimer as d
 
 
 def answer(root, act):

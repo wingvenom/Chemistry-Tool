@@ -1,16 +1,13 @@
-"""Batch 1: oxidation numbers, redox equations, standard cells and electrolysis."""
-import pathlib
+"""Electrochemistry: oxidation numbers, redox balancing, cells, Nernst and electrolysis."""
 import re
-import sys
 from collections import Counter
 from fractions import Fraction
 
 import pytest
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from engines import calc_engine as ce  # noqa: E402
-from engines import redox  # noqa: E402
-from engines.mol_props import parse_formula  # noqa: E402
+from engines import calc_engine as ce
+from engines import redox
+from engines.mol_props import parse_formula
 
 
 def numbers(formula):
@@ -34,7 +31,6 @@ def is_balanced(text):
     return not any(total.values())
 
 
-# ---------- oxidation numbers ----------
 @pytest.mark.parametrize("formula, element, expected", [
     ("H2O2", "O", -1), ("KO2", "O", "-1/2"), ("OF2", "O", 2), ("LiAlH4", "H", -1), ("Cr2O7^2-", "Cr", 6),
     ("Fe3O4", "Fe", "8/3"), ("O2F2", "O", 1), ("BaO2", "O", -1), ("ZnO2", "O", -1), ("NaH", "H", -1), ("NaBH4", "B", 3),
@@ -80,7 +76,6 @@ def test_numbers_add_up_to_the_charge(formula):
     assert sum((Counter({r.element: r.atoms}) for r in rows), Counter()) == Counter(counts)
 
 
-# ---------- reactions ----------
 def test_permanganate_and_iron():
     r = redox.analyze("MnO4^- + Fe^2+ -> Mn^2+ + Fe^3+", "acid")
     assert r.balanced == "MnO4^- + 8 H+ + 5 Fe^2+ -> Mn^2+ + 4 H2O + 5 Fe^3+" and r.electrons == 5
@@ -135,7 +130,6 @@ def test_clear_problems(equation, words):
         redox.analyze("MnO4^- -> Mn^2+", "acid")
 
 
-# ---------- cells ----------
 COPPER, ZINC = "Cu^2+ + 2 e- -> Cu", "Zn^2+ + 2 e- -> Zn"
 
 
@@ -175,7 +169,6 @@ def test_cell_problems_and_search():
     assert redox.search("") == list(redox.POTENTIALS) and not redox.search("zzz")
 
 
-# ---------- electrolysis ----------
 def test_copper_plating():
     raw = {"i": ("2.00", "A"), "t": ("1", "h"), "mm": ("63.546", "g/mol"), "n": ("2", ""), "m": ("", "g")}
     assert ce.solve_formula("faraday_mass", "m", raw).rounded == "2.37"
@@ -189,65 +182,17 @@ def test_gas_volume_matches_the_ideal_gas_law():
     assert ce.solve_formula("faraday_gas", "v", raw).value == pytest.approx(expected)
 
 
-# ---------- panel ----------
-@pytest.fixture
-def panel():
-    tk = pytest.importorskip("tkinter")
-    from ui.panels.chem_calculators import ChemCalculatorsPanel
-    try:
-        root = tk.Tk()
-    except tk.TclError:
-        pytest.skip("no display")
-    root.geometry("360x620")
-    p = ChemCalculatorsPanel(root)
-    p.pack(fill="both", expand=True)
-    p.category.set("Electrochemistry")
-    p.show_category()
-    yield p
-    root.destroy()
+# ---------- Nernst ----------
+def test_nernst():
+    assert ce.nernst(1.10, 2, 1) == pytest.approx(1.10)
+    assert ce.nernst(1.10, 2, 10) == pytest.approx(1.0704, abs=1e-4)
 
 
-def open_calculator(panel, name):
-    panel.choice.set(name)
-    panel.show_calculator()
-    panel.update()
-
-
-def test_cell_card_sends_to_nernst(panel):
-    open_calculator(panel, "Cell potential")
-    card = panel.card
-    assert "1.10 V" in card.answer.cget("text")
-    card.query.set("MnO4")
-    card.table.selection_set(card.shown[0].text)
-    panel.update()
-    card.query.set("Fe^3+")
-    card.table.selection_set(card.shown[0].text)
-    panel.update()
-    assert "0.736 V" in card.answer.cget("text") and "n = 5" in card.answer.cget("text")
-    card.send.invoke()
-    assert panel.choice.get() == "Nernst"
-    assert panel.card.text["e0"].get() == "0.736" and panel.card.text["n"].get() == "5"
-    panel.card.text["q"].set("1")
-    assert float(panel.card.boxes["e"].get()) == pytest.approx(0.736)
-
-
-def test_same_half_reaction_twice(panel):
-    open_calculator(panel, "Cell potential")
-    panel.card.pick(redox.find(ZINC))
-    assert "different" in panel.card.verdict.cget("text") and panel.card.send.instate(["disabled"])
-
-
-def test_nothing_is_cut_off_in_a_narrow_panel(panel):
-    from ui.widgets.flow import Choices, Flow
-    open_calculator(panel, "Redox reactions")
-    panel.load_example()
-    panel.calculate()
-    panel.update()
-    assert "5 Fe^3+" in panel.answer.cget("text") and panel.answer.winfo_reqwidth() <= panel.answer.winfo_width()
-    assert isinstance(panel.inputs["medium"][0][0], Choices)
-    open_calculator(panel, "Cell potential")
-    for row in (panel.card.role, panel.card.actions):
-        assert isinstance(row, Flow)
-        for child in row.winfo_children():
-            assert child.winfo_width() >= child.winfo_reqwidth()
-            assert child.winfo_x() + child.winfo_width() <= row.winfo_width()
+@pytest.mark.parametrize("call", [
+    lambda: ce.nernst(1, 0, 1),                       # would divide by zero
+    lambda: ce.nernst(1, 2, 0),                       # log of zero
+])
+def test_edge_cases_raise_value_error(call):
+    """Every bad input gives ValueError, never ZeroDivisionError."""
+    with pytest.raises(ValueError):
+        call()

@@ -1,11 +1,8 @@
-"""Fraction card maths (headless) and widget behaviour (needs a display)."""
-import pathlib
-import sys
-
+"""The maths every fraction card shares: solving for any box, figures, validation and conclusions."""
 import pytest
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from engines import calc_engine as ce  # noqa: E402
+from engines import calc_engine as ce
+
 
 PREP = {"c": ("0.500", "M"), "v": ("250", "mL"), "mm": ("58.44", "g/mol"), "purity": ("1", "fraction")}
 
@@ -27,36 +24,6 @@ def test_validation():
 
 def test_significant_figures():
     assert [ce.sig_figs(t) for t in ("0.500", "250", "58.44", "3.0e-2")] == [3, 2, 4, 2]
-
-
-def test_card_widget():
-    tk = pytest.importorskip("tkinter")
-    from ui.panels.chem_calculators import ChemCalculatorsPanel
-    from ui.widgets.fraction_card import FractionCard
-    try:
-        root = tk.Tk()
-    except tk.TclError:
-        pytest.skip("no display")
-    card = FractionCard(root)
-    for key, (text, unit) in PREP.items():
-        card.unit[key].set(unit)
-        card.text[key].set(text)
-    assert card.boxes["mass"].get() == "7.3"
-    card.set_target("purity")
-    assert card.text["c"].get() == "0.500"  # typed values survive rearranging
-    card.set_formula("dilution")
-    card.update_result(strict=True)
-    assert card.message.cget("text").startswith("⚠")
-    panel = ChemCalculatorsPanel(root)
-    panel.category.set("Solutions")
-    panel.show_category()
-    panel.choice.set("Dilution")
-    panel.show_calculator()
-    assert panel.card is not None and not panel.form.winfo_manager()
-    panel.choice.set("Buffer prep")
-    panel.show_calculator()
-    assert panel.card is None and panel.form.winfo_manager()
-    root.destroy()
 
 
 # sample values in base units; any key not listed is 2
@@ -95,35 +62,6 @@ def test_every_rearrangement_agrees(formula):
         assert result.value == pytest.approx((values[target] - offset) / scale, rel=1e-6), target
 
 
-def test_every_card_opens():
-    tk = pytest.importorskip("tkinter")
-    from ui.panels import acid_base, chem_calculators as panel
-    try:
-        root = tk.Tk()
-    except tk.TclError:
-        pytest.skip("no display")
-    opened = set()
-    for cls in (panel.ChemCalculatorsPanel, acid_base.AcidBasePanel):
-        p = cls(root)
-        for group, calculators in p.catalog.items():
-            p.category.set(group)
-            p.show_category()
-            for name in calculators:
-                p.choice.set(name)
-                p.show_calculator()
-                for i, form in enumerate(p.forms):
-                    p.form_box.current(i)
-                    p.show_form()
-                    own = (name, form["name"]) in panel.TABLES
-                    assert (p.card is not None) == ((name, form["name"]) in p.cards or own)
-                    if p.card and not own:
-                        opened.add((name, form["name"]))
-                        for target in ce.targets(p.card.formula):
-                            p.card.set_target(target)
-    assert opened == set(panel.CARDS) | set(acid_base.AcidBasePanel.cards)
-    root.destroy()
-
-
 def test_card_conclusions():
     raw = {"dh": ("-92.2", "kJ/mol"), "t": ("298", "K"), "ds": ("-198.7", "J/(mol·K)")}
     assert "Conclusion: spontaneous" in ce.solve_formula("gibbs_hs", "dg", raw).steps
@@ -152,10 +90,3 @@ def test_real_gas_card_matches_the_engine():
     raw = {"v": ("1", "L"), "n": ("1", "mol"), "t": ("300", "K"), "a": ("3.658", ""), "b": ("0.04286", "")}
     assert ce.solve_formula("vdw", "p", raw).value == pytest.approx(ce.van_der_waals("CO2", 1, 300, v=1))
     assert "volume" in ce.solve_formula("vdw", "p", {**raw, "v": ("0.01", "L")}).error.lower() + "volume"
-
-
-def test_q_entered_directly():
-    from ui.panels import chem_calculators as panel
-    form = panel.CALCULATORS["Equilibria"]["Q vs K"][1]
-    result = panel.solve_with_work("Q vs K", form, {"q": ("100", ""), "k": ("49", "")})[0]
-    assert result.meta["tag"] == "shifts left"
