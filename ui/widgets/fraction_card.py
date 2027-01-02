@@ -3,9 +3,10 @@ import tkinter as tk
 from tkinter import ttk
 
 from engines import calc_engine as ce
-from ui.panels.widgets import Segmented
 from ui.theme import (ACTIVE, BAR, CARD, EDGE, ERROR, ERROR_BG, HOVER, INK, MUTED, PURPLE, UI_FONT, WHITE,
                       apply_theme, font)
+from ui.panels.widgets import squeeze
+from ui.widgets.flow import Choices, fit
 
 BAD, BAD_BG = ERROR, ERROR_BG
 
@@ -77,6 +78,10 @@ class Work(tk.Frame):
         self.text = ""
 
     def fit(self, _event=None):
+        room = max(160, self.view.winfo_width() - 48)
+        for label in self.body.winfo_children():  # sentences wrap to the view; only formulas scroll sideways
+            if label.winfo_class() == "Label" and self.view.winfo_width() > 1 and int(str(label.cget("wraplength"))) != room:
+                label.config(wraplength=room)
         width, height = self.body.winfo_reqwidth(), self.body.winfo_reqheight()
         self.view.config(scrollregion=(0, 0, width, height), height=height)
         if width > self.view.winfo_width() > 1:
@@ -110,7 +115,7 @@ class FractionCard(tk.Frame):
         self.header.grid(sticky="ew")
         tk.Label(self, text="Click a box’s name to solve for it.", bg=WHITE,
                  fg=MUTED).grid(sticky="w", pady=4)
-        self.presets = Segmented(self, command=self.use_preset, columns=5)
+        self.presets = Choices(self, command=self.use_preset)
         self.presets.grid(sticky="ew", pady=(0, 4))
         self.stage = tk.Frame(self, bg=WHITE, highlightthickness=1, highlightbackground=EDGE,
                               padx=12, pady=12)
@@ -122,6 +127,7 @@ class FractionCard(tk.Frame):
         self.work.grid(sticky="ew", pady=(8, 0))
         self.work.grid_remove()
         self.bind("<Configure>", lambda e: self.fit(e.width))
+        self.fitted = None
         self.set_formula(formula)
 
     def set_formula(self, formula):
@@ -147,13 +153,13 @@ class FractionCard(tk.Frame):
 
     def set_target(self, target):
         """Rebuild the fraction with `target` alone on the left."""
-        self.target = target
+        self.target, self.fitted = target, None
         for child in (*self.stage.winfo_children(), *self.header.winfo_children()):
             child.destroy()
         self.boxes, self.copies = {}, {}  # a variable can appear in more than one place
         self.touched = set()
         tokens = ce.layout(self.formula, target)
-        symbolic = tk.Frame(self.header, bg=CARD)
+        symbolic = self.symbolic = tk.Frame(self.header, bg=CARD)
         symbolic.pack()
         wrapped = target in ce.FORMULAS[self.formula].get("wrap", ())
         head = ["ln(", target, ")"] if wrapped else [target]
@@ -202,8 +208,7 @@ class FractionCard(tk.Frame):
         if not solved:
             box.bind("<FocusOut>", lambda _e: self.leave(key))
         if len(units) > 1:
-            ttk.Combobox(frame, textvariable=self.unit[key], values=list(units), state="readonly",
-                         width=max(6, *(len(u) + 1 for u in units))).pack()
+            fit(ttk.Combobox(frame, textvariable=self.unit[key], values=list(units), state="readonly")).pack()
         else:
             tk.Label(frame, text=next(iter(units)) or " ", bg=WHITE, fg=MUTED).pack()
         self.boxes[key] = box
@@ -211,7 +216,13 @@ class FractionCard(tk.Frame):
         return frame
 
     def fit(self, width):
-        """Put the result on its own line when the card is too narrow for one row."""
+        """Put the result on its own line when the card is too narrow for one row, then shrink what still sticks out."""
+        if width > 1 and (width, self.target, self.formula) != self.fitted:
+            self.fitted = width, self.target, self.formula
+            squeeze(self.right, width - 40)
+            squeeze(self.symbolic, width - 8)
+            for note in self.header.winfo_children()[1:]:
+                note.config(wraplength=max(120, width - 16))
         needed = self.left.winfo_reqwidth() + self.right.winfo_reqwidth() + 70
         wide = width <= 1 or needed <= width
         self.message.config(wraplength=max(220, width - 30))

@@ -1,7 +1,46 @@
 """Small display widgets for the calculator panels."""
 import tkinter as tk
+from tkinter import font as tkfont
 
 from ui.theme import ACTIVE, BAR, HOVER, INK, WHITE, font
+
+
+def hug(label):
+    """Wrap a label's text to the label's own width, whatever its padding, so no letter is cut at the edge."""
+    edge = 2 * sum(int(str(label.cget(o))) for o in ("padx", "bd", "highlightthickness"))
+    label.bind("<Configure>", lambda e: label.config(wraplength=max(60, e.width - edge - 2)), add="+")
+    return label
+
+
+def squeeze(frame, room):
+    """Shrink the words and boxes in `frame`, in place, just enough for it to be `room` pixels wide."""
+    if room <= 1 or getattr(frame, "squeezing", False):
+        return
+    frame.squeezing = True
+    parts, queue = [], list(frame.winfo_children())
+    while queue:
+        widget = queue.pop()
+        queue += widget.winfo_children()
+        if widget.winfo_class() in ("Label", "Button"):
+            if not hasattr(widget, "full"):
+                face = tkfont.Font(widget, font=str(widget.cget("font"))).actual()  # a tuple or a named font
+                widget.full = (face["family"], face["size"], face["weight"])
+            parts.append(widget)
+        elif widget.winfo_class() == "Entry":  # dropdowns keep their width, or their units would be cut off
+            if not hasattr(widget, "full"):
+                widget.full = int(str(widget.cget("width")))
+            parts.append(widget)
+    for factor in (1, .9, .8, .7, .6, .5):
+        for widget in parts:
+            if isinstance(widget.full, int):
+                widget.config(width=max(min(4, widget.full), round(widget.full * factor)))
+            else:
+                family, size, *styles = widget.full
+                widget.config(font=(family, max(7, round(size * factor)), *styles))
+        frame.update_idletasks()
+        if frame.winfo_reqwidth() <= room:
+            break
+    frame.squeezing = False
 
 
 class FractionEq(tk.Frame):
@@ -10,25 +49,29 @@ class FractionEq(tk.Frame):
     def __init__(self, parent, bg, fg, font=font(14, "bold")):
         super().__init__(parent, bg=bg, pady=8)
         self.style = dict(bg=bg, fg=fg, font=font)
+        self.inner = tk.Frame(self, bg=bg)
+        self.inner.pack()
+        self.bind("<Configure>", lambda e: squeeze(self.inner, e.width), add="+")
 
     def set(self, text):
-        for child in self.winfo_children():
+        for child in self.inner.winfo_children():
             child.destroy()
         for chunk in filter(None, (c.strip() for c in text.split("      "))):
-            row = tk.Frame(self, bg=self.style["bg"])
+            row = tk.Frame(self.inner, bg=self.style["bg"])
             row.pack()
             for i, side in enumerate(chunk.split(" = ")):
                 if i:
                     tk.Label(row, text=" = ", **self.style).pack(side=tk.LEFT)
                 top, sep, bottom = side.partition(" ÷ ")
                 if not sep or " ÷ " in bottom:
-                    tk.Label(row, text=side, wraplength=420, **self.style).pack(side=tk.LEFT)
+                    tk.Label(row, text=side, **self.style).pack(side=tk.LEFT)
                     continue
                 stack = tk.Frame(row, bg=self.style["bg"])
                 stack.pack(side=tk.LEFT)
                 tk.Label(stack, text=top, **self.style).pack()
                 tk.Frame(stack, bg=self.style["fg"], height=2).pack(fill=tk.X)
                 tk.Label(stack, text=bottom, **self.style).pack()
+        squeeze(self.inner, self.winfo_width())
 
 
 class Segmented(tk.Frame):

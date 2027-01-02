@@ -3,7 +3,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from engines import calc_engine as ce
-from ui.panels.widgets import Debounce
+from ui.panels.widgets import Debounce, hug
 from ui.theme import (BAR, CARD, EDGE, ERROR, ERROR_BG, INK, MUTED, PURPLE, UI_FONT, WHITE, apply_theme,
                       font)
 from ui.widgets.fraction_card import Work
@@ -30,9 +30,9 @@ class IceTable(tk.Frame):
             e.bind("<KeyRelease>", lambda _e: self.build())
             self.sides.append(e)
         tk.Label(top, text="→", bg=WHITE, fg=PURPLE, font=font(18)).grid(row=1, column=1, padx=6)
-        tk.Label(self, text="Add (g), (aq), (s) or (l). Fill in initial values (blank = 0), then give K, or one "
-                 "equilibrium value to find K.", bg=WHITE, fg=MUTED, wraplength=440,
-                 justify=tk.LEFT).grid(sticky="w", pady=4)
+        hug(tk.Label(self, text="Add (g), (aq), (s) or (l). Fill in initial values (blank = 0), then give K, or one "
+                     "equilibrium value to find K.", bg=WHITE, fg=MUTED, anchor="w",
+                     justify=tk.LEFT)).grid(sticky="ew", pady=4)
         # the table scrolls sideways when a reaction has many species
         self.view = tk.Canvas(self, bg=WHITE, highlightthickness=0, height=170, width=100)
         self.view.grid(sticky="ew")
@@ -49,8 +49,8 @@ class IceTable(tk.Frame):
         self.k = self.entry(below)
         self.k.pack(side=tk.LEFT, padx=6)
         self.k.bind("<FocusOut>", lambda _e: (setattr(self, "k_left", True), self.live()))
-        self.message = tk.Label(self, bg=CARD, fg=INK, justify=tk.LEFT, anchor="w", wraplength=440,
-                                font=UI_FONT, padx=10, pady=8)
+        self.message = hug(tk.Label(self, bg=CARD, fg=INK, justify=tk.LEFT, anchor="w",
+                                    font=UI_FONT, padx=10, pady=8))
         self.message.grid(sticky="ew")
         self.work = Work(self)
         self.work.grid(sticky="ew", pady=4)

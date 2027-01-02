@@ -195,7 +195,9 @@ def apply_theme(widget):
            arrowcolor=[("active", PURPLE)], selectbackground=[("readonly", WHITE)],
            selectforeground=[("readonly", INK)])
     # set apart, because states() makes the field's inner bevel follow the button
-    style.map("TCombobox", fieldbackground=[("readonly", WHITE)], lightcolor=[], darkcolor=[])
+    # and clam turns the text white while a dropdown has the focus, which can't be seen on a white field
+    style.map("TCombobox", fieldbackground=[("readonly", WHITE)], foreground=[("disabled", MUTED), ("readonly", INK)],
+              lightcolor=[], darkcolor=[])
     # scrollbars: a plain rounded-off thumb in a pale track, without arrows
     for way, sticky in (("Vertical", "ns"), ("Horizontal", "ew")):
         name = f"{way}.TScrollbar"

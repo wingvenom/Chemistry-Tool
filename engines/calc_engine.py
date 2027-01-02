@@ -1135,6 +1135,12 @@ TEMPLATES = {
     ("Nernst", "25 °C shortcut"): "E = {e0} − (0.05916 ÷ {n}) × log({q})",
     ("ΔG° and E°", "ΔG = −nFE"): "{dg} kJ/mol = −{n} × 96485 × {e} V ÷ 1000",
     ("E° and K", "E and K"): "{e} = (8.3145 × {t}) ÷ ({n} × 96485) × ln({k})",
+    ("Oxidation numbers", "Oxidation numbers"): "{formula}: atoms × oxidation number must add up to the charge",
+    ("Redox reactions", "Redox"): "{eq}: compare each element's oxidation number on the two sides",
+    ("Cell potential", "From the table"): "{a} with {b}: E°cell = E°(cathode) − E°(anode)",
+    ("Electrolysis", "Mass"): "{m} g = {i} A × {t} s × {mm} g/mol ÷ ({n} × 96485)",
+    ("Electrolysis", "Moles"): "{mol} mol = {i} A × {t} s ÷ ({n} × 96485)",
+    ("Electrolysis", "Gas volume"): "{v} L = {i} A × {t} s × 0.082057 × {tk} ÷ ({n} × 96485 × {p})",
     ("Concentration cell", "Concentration cell"): "E = −(8.3145 × {t}) ÷ ({n} × 96485) × ln({low} ÷ {high})",
     ("Rate law", "Use the rate law"): "{rate} = {k} × {a}^{m} × {b}^{n}",
     ("Rate law", "Orders from experiments"): "fit ln(rate) = ln k + m·ln[A] + ... to {data}",
@@ -1245,6 +1251,18 @@ def _extra(calc: str, form: str, v: dict) -> tuple[list[str], tuple, dict]:
         e = (nernst_25(v["e0"], v["n"], v["q"]) if form != "Nernst"
              else nernst(v["e0"], v["n"], v["q"], v["t"]))
         meta["tag"] = spontaneity(-e)  # a positive cell potential is spontaneous
+    elif calc in ("Oxidation numbers", "Redox reactions", "Cell potential"):
+        from engines import redox  # here, because redox uses this module's balancing
+        if calc == "Oxidation numbers":
+            steps, table = redox.oxidation_lines(v["formula"])
+        elif calc == "Redox reactions":
+            found = redox.analyze(eq, redox.MEDIA[v["medium"]])
+            steps = [*found.steps, *found.notes]
+            meta["tag"] = found.kind or ("redox" if found.redox else "not redox")
+        else:
+            joined = redox.cell(redox.find(v["a"]), redox.find(v["b"]))
+            steps = [*joined.steps, *joined.notes, f"E° values: {redox.SOURCE}"]
+            meta["tag"] = joined.verdict
     return steps, table, meta
 
 
@@ -1331,6 +1349,9 @@ def _colligative(symbol, constant_name, default):
 
 
 _Q = [_s("e", "E", "V", True), _s("e0", "E°", "V", True), _N, _s("q", "Q"), _T]
+# electrolysis: the charge I·t, in moles of electrons, is shared out n at a time. The time is taken as exact.
+_CHARGE = [_s("i", "I", {"A": (1, 0), "mA": (1e-3, 0)}), _s("t", "time", TIME, exact=True)]
+_PER_ION = _s("n", "e⁻ per ion", exact=True)
 _RATE_UNIT = {"s⁻¹": (1, 0), "min⁻¹": (1 / 60, 0), "h⁻¹": (1 / 3600, 0)}
 
 FORMULAS = {
@@ -1359,6 +1380,16 @@ FORMULAS = {
     "freezing": _colligative("ΔTf", "Kf", "1.86"),
     "dg_cell": _power([_s("dg", "ΔG° (kJ/mol)", "kJ/mol", True), _N, _s("e", "E°", "V", True)], [1, -1, -1],
                       -FARADAY / 1000, top="(−F)", under="1000"),
+    "faraday_mass": {**_power([_s("m", "mass", GRAMS), *_CHARGE, _s("mm", "molar mass", "g/mol"), _PER_ION],
+                              [-1, 1, 1, 1, -1], FARADAY, top="F"),
+                     "presets": {name: {"mm": mm, "n": n} for name, mm, n in (
+                         ("Cu²⁺", "63.546", 2), ("Ag⁺", "107.868", 1), ("Al³⁺", "26.982", 3), ("Ni²⁺", "58.693", 2),
+                         ("Au³⁺", "196.967", 3))}},
+    "faraday_moles": _power([_s("mol", "moles", {"mol": (1, 0), "mmol": (1e-3, 0)}), *_CHARGE, _PER_ION],
+                            [-1, 1, 1, -1], FARADAY, top="F"),
+    "faraday_gas": {**_power([_s("v", "V", VOL), *_CHARGE, _s("tk", "T", TEMP), _s("n", "e⁻ per molecule", exact=True),
+                              _s("p", "P", PRES)], [-1, 1, 1, 1, -1, -1], FARADAY / R, top="F", under="R"),
+                    "presets": {"H₂": {"n": 2}, "O₂": {"n": 4}, "Cl₂": {"n": 2}}},
     "planck": _power([_s("e", "E", "J"), _s("f", "ν", "Hz")], [1, -1], H, top="h"),
     "photon": _power([_s("e", "E", "J"), _s("w", "λ", LENGTH)], [1, 1], H * C_LIGHT, top="h × c"),
     "wave": _power([_s("w", "λ", LENGTH), _s("f", "ν", "Hz")], [1, 1], C_LIGHT, top="c"),
@@ -1834,7 +1865,7 @@ def solve_formula(formula: str, target: str, raw: dict[str, tuple[str, str]]) ->
     return FormulaResult(value, rounded, tuple(steps), work=tuple(work))
 
 
-_GAS_LAW = ("ideal_gas", "density", "osmotic", "kp_kc", "vdw")  # these use R in L·atm
+_GAS_LAW = ("ideal_gas", "density", "osmotic", "kp_kc", "vdw", "faraday_gas")  # these use R in L·atm
 
 
 def constants_used(formula: str) -> list[str]:

@@ -1,5 +1,6 @@
 """Layouts for panels of any width: a row that wraps, and a page that scrolls."""
 import tkinter as tk
+from tkinter import font as tkfont
 from tkinter import ttk
 
 from ui.panels.widgets import Segmented
@@ -58,9 +59,39 @@ class Choices(Segmented, Flow):
             self.command()
 
 
+def tile(bar, most):
+    """Lay out the buttons gridded in `bar` in even rows of up to `most`, and fewer when words wouldn't fit."""
+    bar.tiled = None
+
+    def arrange(_event=None):
+        buttons = [b for b in bar.winfo_children() if b.winfo_manager() == "grid"]
+        room = bar.winfo_width() - 2 * int(str(bar.cget("padx")))
+        if not buttons or room <= 1:
+            return
+        sizes = [b.winfo_reqwidth() + 2 for b in buttons]
+        count = len(buttons)
+        one_row = count <= most and sum(sizes) <= room
+        columns = count if one_row else max(1, min(most, count, room // max(sizes)))
+        columns = -(-count // -(-count // columns))  # share the buttons out evenly over the rows
+        if bar.tiled == (columns, one_row, count):
+            return
+        bar.tiled = (columns, one_row, count)
+        for column in range(bar.grid_size()[0]):
+            bar.columnconfigure(column, weight=0, uniform="")
+        for n, button in enumerate(buttons):
+            alone = n == count - 1 and n % columns == 0  # a single last button fills its row
+            button.grid(row=n // columns, column=n % columns, columnspan=columns if alone else 1, sticky="ew", padx=1, pady=1)
+        for column in range(columns):
+            bar.columnconfigure(column, weight=1, uniform="" if one_row else "tab")
+
+    bar.bind("<Configure>", arrange, add="+")
+    arrange()
+
+
 def fit(box):
     """Make a dropdown as wide as its longest entry, so neither it nor its list is cut off."""
-    box.config(width=max([4, *(len(str(v)) + 1 for v in box["values"])]))
+    face = tkfont.Font(box, font=str(box.cget("font")) or "TkTextFont")  # measured, as "mmHg" is wider than four digits
+    box.config(width=max([4, *(max(len(str(v)), -(-face.measure(str(v)) // face.measure("0"))) + 1 for v in box["values"])]))
     return box
 
 

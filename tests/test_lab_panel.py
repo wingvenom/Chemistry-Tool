@@ -43,6 +43,14 @@ def wait(root, ms=20):
     root.update()
 
 
+def give_keyboard(root, widget):
+    """Simulated key presses only arrive if the system lets this window have the keyboard."""
+    widget.focus_force()
+    wait(root, 50)
+    if root.focus_get() is not widget:
+        pytest.skip("the system kept the keyboard, as Windows can while a terminal is in front")
+
+
 @pytest.fixture
 def lab(root):
     p = panel.LabPanel(root, source=types.SimpleNamespace(selected_smiles=lambda: "CC(C)=O"))
@@ -106,11 +114,10 @@ def test_unit_and_concentration_cards(root, lab):
     card.new_quantity()
     boxes = card.grid_box.boxes
     assert boxes["K"].get() == "298.15"
-    boxes["°F"].focus_force()
-    wait(root, 50)  # clicking into a box selects what is there, so typing replaces it
-    for key in "212":  # typing in any box drives the rest
-        boxes["°F"].event_generate(f"<KeyPress-{key}>")
-        boxes["°F"].event_generate(f"<KeyRelease-{key}>")
+    for so_far in ("2", "21", "212"):  # typing in any box drives the rest
+        boxes["°F"].delete(0, "end")
+        boxes["°F"].insert(0, so_far)
+        card.grid_box.changed("°F")
     assert boxes["°C"].get() == "100" and boxes["°F"].get() == "212"
     card.grid_box.set("K", "-5")
     assert boxes["°C"].get() == "" and "absolute zero" in card.message.cget("text")
@@ -130,6 +137,19 @@ def test_unit_and_concentration_cards(root, lab):
     lab.card.mass.insert(0, "NaCl")
     lab.card.show()
     assert float(boxes["% w/v"].get()) == pytest.approx(5.844, abs=.001)
+
+
+def test_typing_in_a_unit_box_with_real_keys(root, lab):
+    lab.card.quantity.set("Temperature")
+    lab.card.new_quantity()
+    boxes = lab.card.grid_box.boxes
+    give_keyboard(root, boxes["°F"])  # clicking into a box selects what is there, so typing replaces it
+    for key in "212":
+        boxes["°F"].event_generate(f"<KeyPress-{key}>")
+        boxes["°F"].event_generate(f"<KeyRelease-{key}>")
+    if root.focus_get() is not boxes["°F"]:
+        pytest.skip("another window took the keyboard halfway")
+    assert boxes["°C"].get() == "100" and boxes["°F"].get() == "212"
 
 
 def test_uncertainty_card_keeps_values_while_the_formula_changes(root, lab):
@@ -400,7 +420,10 @@ def test_typed_rows_bad_choices_and_cancel(root, importer):
     importer.roles = ["X", "", ""]
     importer.show_preview()
     assert "Y" in importer.status.cget("text") and importer.use.instate(["disabled"])
-    importer.grid_view.focus_force()
+
+
+def test_escape_cancels(root, importer):
+    give_keyboard(root, importer.grid_view)
     importer.grid_view.event_generate("<Escape>")
     assert not importer.winfo_exists() and importer.got == []
 
@@ -408,8 +431,7 @@ def test_typed_rows_bad_choices_and_cancel(root, importer):
 def test_shortcuts_of_the_main_window_stay_off(root, importer):
     hits = []
     root.bind("<Delete>", lambda _e: hits.append(1))
-    importer.grid_view.focus_force()
-    root.update()
+    give_keyboard(root, importer.grid_view)
     importer.grid_view.event_generate("<Delete>")
     assert not hits
 

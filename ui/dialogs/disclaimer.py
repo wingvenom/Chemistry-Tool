@@ -9,7 +9,8 @@ from ui.theme import ACTIVE, CARD, EDGE, HOVER, INK, PURPLE, PURPLE_LIT, UI_FONT
 from ui.version import APP_VERSION, REPO_URL, build_mode
 
 AGREEMENT = ("I understand this is an educational tool and not a substitute for lab SOPs "
-             "or verified data")
+             "or verified data. I will follow my school's academic honesty rules and will not use "
+             "it to cheat.")
 
 SECTIONS = [
     ("Educational use only", [
@@ -17,7 +18,22 @@ SECTIONS = [
         "It is not a substitute for peer-reviewed literature, standard operating procedures "
         "(SOPs), analytical verification or your instructor's material.",
         "It is not designed for medical, clinical, industrial or regulatory decisions.",
-        "Follow your course's rules before using it on graded work.",
+        "This is an independent project. It is not affiliated with, sponsored by or endorsed by "
+        "any university, instructor or testing organization.",
+    ]),
+    ("Academic honesty", [
+        "This app is for learning, practice and checking your own understanding. It is not for "
+        "cheating.",
+        "Do not use it during an exam, quiz or any other graded work unless your instructor "
+        "allows it.",
+        "Rules differ between courses and schools. You are responsible for knowing and following "
+        "yours. If you are not sure, ask your instructor first.",
+        "Do not hand in the app's answers, drawings or graphs as your own work where that is not "
+        "allowed. Credit the app where your course requires it.",
+        "Wrong answers are possible. You are responsible for checking anything you submit.",
+        "To the extent the law allows, the authors are not responsible for how you use the app, or "
+        "for any grade, academic misconduct finding, disciplinary action or other academic "
+        "consequence.",
     ]),
     ("Idealized models and approximations", [
         "Calculators assume simplified behaviour, such as ideal gases and dilute solutions "
@@ -68,8 +84,8 @@ SECTIONS = [
         "alone for anything safety-critical.",
         "The software is provided \"as is\", without warranty of any kind, express or implied. "
         "You use it at your own risk.",
-        "To the extent the law allows, the authors are not liable for any damage, injury, loss "
-        "or wrong result arising from its use.",
+        "To the extent the law allows, the authors are not liable for any damage, injury, loss, "
+        "wrong result or academic consequence arising from its use.",
     ]),
 ]
 
@@ -105,6 +121,7 @@ class DisclaimerView(tk.Frame):
                                         activebackground="white", highlightthickness=0,
                                         wraplength=640, command=self.update_button)
             self.check.pack(side=tk.BOTTOM, fill=tk.X)
+            self.check.bind("<Configure>", lambda e: self.check.config(wraplength=max(200, e.width - 40)))
             self.continue_button = tk.Button(buttons, text="Agree and continue", bg=PURPLE,
                                              fg="white", font=UI_FONT, state=tk.DISABLED,
                                              relief=tk.FLAT, activebackground=PURPLE_LIT,

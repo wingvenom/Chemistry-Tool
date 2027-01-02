@@ -3,10 +3,13 @@ import tkinter as tk
 from tkinter import ttk
 
 from engines import calc_engine as ce
+from engines import redox
 from engines.calc_engine import CONC, ENERGY, ENTROPY, LENGTH, MASS, PRES, TEMP, TIME, VOL
-from ui.panels.widgets import Debounce, FractionEq, Segmented
+from ui.panels.widgets import Debounce, FractionEq, Segmented, hug
 from ui.theme import (CARD, EDGE, ERROR, ERROR_BG, INK, MUTED, NOTE, PURPLE, UI_FONT, WHITE, apply_theme, font,
                       hairline)
+from ui.widgets.flow import Choices, fit, tile
+
 
 def F(key, label, kind="num", units=None, optional=False, choices=None):
     return dict(key=key, label=label, kind=kind, units=units, optional=optional, choices=choices)
@@ -343,7 +346,39 @@ def conc_cell(v):
     return f"E cell = {g(e)} V\nThe dilute half-cell is the anode."
 
 
+def oxidation(v):
+    return "\n".join(row.text for row in redox.oxidation_numbers(v["formula"]))
+
+
+def redox_reaction(v):
+    r = redox.analyze(v["eq"], redox.MEDIA[v["medium"]])
+    if not r.redox:
+        return f"Not a redox reaction: no element changes its oxidation number\nBalanced: {r.balanced}"
+    lines = [f"Balanced: {r.balanced}", "Oxidized: " + "; ".join(c.text for c in r.oxidized),
+             "Reduced: " + "; ".join(c.text for c in r.reduced),
+             "Oxidizing agent: " + ", ".join(r.oxidizing_agents), "Reducing agent: " + ", ".join(r.reducing_agents),
+             f"Electrons transferred: {r.electrons}"]
+    if r.oxidation and r.reduction:
+        lines += [f"Oxidation half: {r.oxidation.text}", f"Reduction half: {r.reduction.text}"]
+    if r.e_cell:
+        lines.append(f"E°cell = {r.e_cell[0]} − ({r.e_cell[1]}) = {r.e_cell[2]} V")
+    return "\n".join(lines)
+
+
+def table_cell(v):
+    c = redox.cell(redox.find(v["a"]), redox.find(v["b"]))
+    return cell_text(c)
+
+
+def cell_text(c):
+    return (f"E°cell = {c.e_cell} V\nOverall: {c.overall}\nCathode: {c.cathode.couple}\nAnode: {c.anode.couple}\n"
+            f"Electrons transferred: n = {c.n}\nElectron flow: {c.flow}")
+
+
 TT = F("t", "Temperature", units=TEMP)
+HALVES = [p.text for p in redox.POTENTIALS]
+CURRENT = ("i", "Current", {"A": (1, 0), "mA": (1e-3, 0)}, 1, "A")
+DURATION = ("t", "Time", TIME, 1, "s")
 
 
 CALCULATORS = {
@@ -489,6 +524,14 @@ CALCULATORS = {
                  lambda v: f"ΔU = {g(ce.first_law(v['q'], v['w']))} kJ", {"q": "50", "w": "-20"})],
     },
     "Electrochemistry": {
+        "Oxidation numbers": [Form("Oxidation numbers", "Σ atoms × oxidation number = charge", [
+            F("formula", "Formula or ion", "text")], oxidation, {"formula": "Cr2O7^2-"})],
+        "Redox reactions": [Form("Redox", "electrons lost = electrons gained", [
+            EQ, F("medium", "Balance", "choice", choices=list(redox.MEDIA))], redox_reaction,
+            {"eq": ("MnO4^- + Fe^2+", "Mn^2+ + Fe^3+"), "medium": "In acid"})],
+        "Cell potential": [Form("From the table", "E°cell = E°(cathode) − E°(anode)", [
+            F("a", "Half-reaction 1", "choice", choices=HALVES), F("b", "Half-reaction 2", "choice", choices=HALVES)],
+            table_cell, {"a": "Cu^2+ + 2 e- -> Cu", "b": "Zn^2+ + 2 e- -> Zn"})],
         "Nernst": [Form("Nernst", "E = E° − (RT/nF) ln Q", [F("e0", "E°, V"), F("n", "Electrons n"),
             F("q", "Q (no units)"), T], lambda v: f"E = {g(ce.nernst(v['e0'], v['n'], v['q'], v['t']))} V",
             {"e0": "1.10", "n": "2", "q": "10", "t": "298.15"}),
@@ -503,6 +546,16 @@ CALCULATORS = {
         "Concentration cell": [Form("Concentration cell", "E = (RT/nF)·ln(high ÷ low)", [
             F("high", "Concentrated side", units=CONC), F("low", "Dilute side", units=CONC),
             F("n", "Electrons n"), TT], conc_cell, {"high": "1", "low": "0.01", "n": "2", "t": "298.15"})],
+        "Electrolysis": [
+            P("Mass", "m = I·t·M ÷ (n·F)", [("m", "Mass", ce.GRAMS, -1, "g"), CURRENT, DURATION,
+              ("mm", "Molar mass, g/mol", None, 1, "g/mol"), ("n", "Electrons per ion", None, -1, "")],
+              {"i": "2.00", "t": "3600", "mm": "63.546", "n": "2"}, ce.FARADAY),
+            P("Moles", "mol = I·t ÷ (n·F)", [("mol", "Moles, mol", None, -1, "mol"), CURRENT, DURATION,
+              ("n", "Electrons per ion", None, -1, "")], {"i": "2.00", "t": "3600", "n": "2"}, ce.FARADAY),
+            P("Gas volume", "V = I·t·R·T ÷ (n·F·P)", [("v", "Gas volume", VOL, -1, "L"), CURRENT, DURATION,
+              ("tk", "Temperature", TEMP, 1, "K"), ("n", "Electrons per molecule", None, -1, ""),
+              ("p", "Pressure", PRES, -1, "atm")],
+              {"i": "2.00", "t": "3600", "tk": "298.15", "n": "2", "p": "1"}, ce.FARADAY / ce.R)],
     },
     "Kinetics": {
         "Rate law": [
@@ -676,6 +729,8 @@ CARDS = {("Solution prep", "Weigh a solid"): "solution_prep", ("Dilution", "Dilu
          ("Nernst", "Nernst"): "nernst", ("Nernst", "25 °C shortcut"): "nernst_25",
          ("ΔG° and E°", "ΔG = −nFE"): "dg_cell", ("E° and K", "E and K"): "e_and_k",
          ("Concentration cell", "Concentration cell"): "conc_cell",
+         ("Electrolysis", "Mass"): "faraday_mass", ("Electrolysis", "Moles"): "faraday_moles",
+         ("Electrolysis", "Gas volume"): "faraday_gas",
          ("Rate law", "Use the rate law"): "rate", ("Real gas (van der Waals)", "van der Waals"): "vdw",
          ("Arrhenius", "Exponential"): "arrhenius", ("Arrhenius", "Linearized"): "arrhenius_line",
          ("Arrhenius", "Two temperatures"): "arrhenius_two",
@@ -692,8 +747,8 @@ CARDS = {("Solution prep", "Weigh a solid"): "solution_prep", ("Dilution", "Dilu
          ("Solubility (Ksp)", "Find solubility"): "ksp", ("Solubility (Ksp)", "Find Ksp"): "ksp"}
 
 
-# calculators with their own widget: (calculator, form) -> (kind, unknown to start with)
-TABLES = {("ICE table", "ICE"): "ice"}
+# calculators with their own widget: (calculator, form) -> kind
+TABLES = {("ICE table", "ICE"): "ice", ("Cell potential", "From the table"): "cell"}
 
 
 def work_lines(steps):
@@ -723,7 +778,8 @@ def work_lines(steps):
 
 class ChemCalculatorsPanel(tk.Frame):
     title, catalog, cards = "Chemistry calculators", CALCULATORS, CARDS
-    chooser = Segmented  # how short lists of choices are shown
+    chooser = Choices  # how short lists of choices are shown
+    pills = None  # the calculator buttons, made on first use
     unit_buttons = 0  # show this many units or fewer as buttons instead of a dropdown
     widgets = {}  # (calculator, form) -> a card class taking (parent, panel), for panels that bring their own
 
@@ -750,11 +806,7 @@ class ChemCalculatorsPanel(tk.Frame):
         body.columnconfigure(0, weight=1)
         body.bind("<Configure>", lambda _e: view.config(scrollregion=view.bbox("all")))
 
-        def resize(e):
-            view.itemconfig(window, width=e.width)
-            self.example.config(wraplength=max(200, e.width - 50))
-
-        view.bind("<Configure>", resize)
+        view.bind("<Configure>", lambda e: view.itemconfig(window, width=e.width))
         wheel = lambda e: view.yview_scroll(-1 if e.num == 4 or e.delta > 0 else 1, "units")
         for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
             self.bind("<Enter>", lambda _e, s=seq: self.bind_all(s, wheel), add="+")
@@ -770,12 +822,14 @@ class ChemCalculatorsPanel(tk.Frame):
             return combo
 
         self.category, self.tabs = tk.StringVar(), {}
+        names = tk.Frame(top, bg=BG)
+        names.grid(row=0, column=0, columnspan=3, sticky="ew")
         for i, name in enumerate(self.catalog):
-            tab = ttk.Radiobutton(top, text=name, value=name, variable=self.category, takefocus=False,
+            tab = ttk.Radiobutton(names, text=name, value=name, variable=self.category, takefocus=False,
                                   command=self.show_category, style="Tab.Toolbutton")
-            alone = i == len(self.catalog) - 1 and i % 3 == 0  # a single last box fills its row
-            tab.grid(row=i // 3, column=i % 3, columnspan=3 if alone else 1, sticky="ew", padx=1, pady=1)
+            tab.grid(row=i, sticky="ew")
             self.tabs[name] = tab
+        tile(names, 3)
         top.columnconfigure((0, 1, 2), weight=1, uniform="tab")
         self.choice = box(top, [], self.show_calculator, row=len(self.tabs), column=0, columnspan=3)
         self.link = None
@@ -785,19 +839,19 @@ class ChemCalculatorsPanel(tk.Frame):
             self.link.grid(row=len(self.tabs) + 1, column=0, columnspan=3, sticky="e")
         self.equation = FractionEq(body, bg=CARD, fg=PURPLE)
         self.equation.grid(sticky="ew", pady=6)
-        self.constant = tk.Label(body, bg=BG, fg=MUTED, wraplength=480)
+        self.constant = hug(tk.Label(body, bg=BG, fg=MUTED))
         self.constant.grid(sticky="ew")
         picks = tk.Frame(body, bg=BG)
         picks.grid(sticky="ew")
-        picks.columnconfigure((1, 3), weight=1)
+        picks.columnconfigure(1, weight=1)
         self.form_label = tk.Label(picks, text="Equation", bg=BG, fg=MUTED)
         self.form_label.grid(row=0, column=0)
         self.form_box = self.chooser(picks, command=self.show_form)
         self.form_box.grid(row=0, column=1, sticky="ew", padx=4)
         self.target_label = tk.Label(picks, text="Solve for", bg=BG, fg=MUTED)
-        self.target_label.grid(row=0, column=2, padx=(8, 0))
-        self.target_box = box(picks, [], self.show_fields, row=0, column=3)
-        self.example = tk.Label(body, bg=NOTE, fg=MUTED, justify=tk.LEFT, anchor="w", padx=12, pady=8)
+        self.target_label.grid(row=1, column=0)
+        self.target_box = box(picks, [], self.show_fields, row=1, column=1)
+        self.example = hug(tk.Label(body, bg=NOTE, fg=MUTED, justify=tk.LEFT, anchor="w", padx=12, pady=8))
         self.example.grid(sticky="ew", pady=6)
         ttk.Button(body, text="Load example", command=self.load_example, takefocus=False).grid(
             sticky="e", pady=(0, 6))
@@ -807,8 +861,8 @@ class ChemCalculatorsPanel(tk.Frame):
         summary = tk.Frame(body, bg=CARD, highlightthickness=1, highlightbackground=EDGE)
         summary.grid(sticky="ew", pady=(8, 4))
         summary.columnconfigure(0, weight=1)
-        self.answer = tk.Label(summary, bg=CARD, fg=PURPLE, font=font(12, "bold"),
-                               justify=tk.LEFT, anchor="w", wraplength=420, padx=12, pady=8)
+        self.answer = hug(tk.Label(summary, bg=CARD, fg=PURPLE, font=font(12, "bold"),
+                                   justify=tk.LEFT, anchor="w", padx=12, pady=8))
         self.answer.grid(row=0, column=0, sticky="ew")
         ttk.Button(summary, text="Copy", command=self.copy_answer, style="Small.TButton",
                    takefocus=False).grid(row=0, column=1, sticky="ne", padx=8, pady=8)
@@ -836,6 +890,11 @@ class ChemCalculatorsPanel(tk.Frame):
         self.show_category()
 
     def show_category(self):
+        if self.pills is None:  # every calculator of the group as a button, in place of the dropdown
+            self.pills = Choices(self.choice.master, command=self.pick)
+            self.pills.grid(row=len(self.tabs), column=0, columnspan=3, sticky="ew", pady=(4, 2))
+            self.choice.grid_remove()
+        self.pills.set_values(self.catalog[self.category.get()])
         if self.link:
             wanted = self.category.get() == "Equilibria"
             self.link.grid() if wanted else self.link.grid_remove()
@@ -872,6 +931,9 @@ class ChemCalculatorsPanel(tk.Frame):
             self.card = own(self.body, self)
         elif kind == "ice":
             self.card = IceTable(self.body)
+        elif kind == "cell":
+            from ui.widgets.cell_card import CellCard
+            self.card = CellCard(self.body, cell_text, work_lines, self.open_nernst)
         elif formula == "ksp":
             self.card = SolubilityCard(self.body)
             self.card.set_target("ksp" if self.current["name"] == "Find Ksp" else "s")
@@ -879,7 +941,19 @@ class ChemCalculatorsPanel(tk.Frame):
             self.card = FractionCard(self.body, formula)
         self.card.grid(row=20, sticky="ew", pady=6)
 
+    def open_nernst(self, e0, n):
+        """Carry a standard cell over to the Nernst calculator, at the table's 25 °C."""
+        self.choice.set("Nernst")
+        self.show_calculator()
+        for key, value in (("e0", e0), ("n", str(n)), ("t", "298.15")):
+            self.card.text[key].set(value)
+
+    def pick(self):
+        self.choice.set(self.pills.get())
+        self.show_calculator()
+
     def show_calculator(self):
+        self.pills.set(self.choice.get())
         self.forms = self.catalog[self.category.get()][self.choice.get()]
         self.form_box.set_values([f["name"] for f in self.forms])
         self.form_box.current(0)
@@ -961,7 +1035,7 @@ class ChemCalculatorsPanel(tk.Frame):
                     unit.config(width=sum(c.winfo_reqwidth() + 4 for c in unit.winfo_children()))
                     unit.grid(row=row, column=2, padx=(6, 0))
                 elif f["units"]:
-                    unit = ttk.Combobox(self.form, values=list(f["units"]), state="readonly", width=9)
+                    unit = fit(ttk.Combobox(self.form, values=list(f["units"]), state="readonly"))
                     unit.current(0)
                     unit.bind("<<ComboboxSelected>>", self.live)
                     unit.grid(row=row, column=2, padx=(4, 0))

@@ -1362,7 +1362,6 @@ class SafetyView(Page):
 # ---------- the panel ----------
 class LabPanel(ChemCalculatorsPanel):
     title, catalog, chooser, unit_buttons = "Lab", CATALOG, Choices, 3
-    pills = None
     widgets = {("Unit converter", "Units"): UnitCard, ("Concentration converter", "Concentration"): ConcentrationCard,
                ("Error propagation", "Propagation"): UncertaintyCard, ("Reagent table", "Table"): ReagentCard}
     VIEWS = {"graphs": ("Graphs", GraphView), "calibration": ("Calibration", CalibrationView),
@@ -1396,23 +1395,6 @@ class LabPanel(ChemCalculatorsPanel):
             button.grid(row=n // 4, column=n % 4, sticky="ew", padx=1, pady=1)
             self.tabs[key] = button
         bar.columnconfigure((0, 1, 2, 3), weight=1, uniform="tab")
-
-    # ---------- the calculators of a tab, as buttons rather than a list to open ----------
-    def show_category(self):
-        if self.pills is None:
-            self.pills = Choices(self.choice.master, command=self.pick)
-            self.pills.grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, 4))
-            self.choice.grid_remove()
-        self.pills.set_values(self.catalog[self.category.get()])
-        super().show_category()
-
-    def pick(self):
-        self.choice.set(self.pills.get())
-        self.show_calculator()
-
-    def show_calculator(self):
-        self.pills.set(self.choice.get())
-        super().show_calculator()
 
     def show_form(self):
         super().show_form()

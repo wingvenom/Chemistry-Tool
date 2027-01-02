@@ -9,6 +9,7 @@ from ui.panels.pka_inspector import PkaInspector
 from ui.panels.chem_calculators import (CALCULATORS, CARDS, CONC, VOL, ChemCalculatorsPanel, F, Form,
                                        g)
 from ui.panels.titration import TitrationView
+from ui.widgets.flow import tile
 
 
 def hh(pk, ion, top, bottom):
@@ -150,8 +151,8 @@ class AcidBasePanel(ChemCalculatorsPanel):
             button = ttk.Radiobutton(bar, text=text, value=key, variable=self.tab, command=command,
                                      style="Tab.Toolbutton", takefocus=False)
             button.grid(row=0, column=column, sticky="ew", padx=1)
-            bar.columnconfigure(column, weight=1)
             self.tabs[key] = button
+        tile(bar, len(entries))
         self.inspect_switch, self.pkb_switch = self.tabs["pka"], self.tabs["pkb"]
         self.switch = self.tabs["titration"]
 

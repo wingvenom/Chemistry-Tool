@@ -1,7 +1,7 @@
 """Version details shown in the disclaimer. Bump APP_VERSION with each release."""
 import sys
 
-APP_VERSION = "2.1.4"
+APP_VERSION = "2.4.0"
 REPO_URL = "https://github.com/wingvenom/Chemistry-Tool"
 
 
