@@ -77,7 +77,7 @@ Panel tests open real windows, and are skipped when there is no display. On Linu
 
 ### Adding a calculator
 
-1. Put the maths in an engine.
+1. Put the maths in the engine for its topic (see Engines below). If it goes in one of the modules behind `calc_engine.py`, add its name to the imports there.
 2. Add a `Form` to `CALCULATORS` in `ui/panels/chem_calculators.py` (or `CATALOG` in `acid_base.py` or `lab.py`), with an example.
 3. Add its line to `TEMPLATES` in `engines/calc_engine.py`, so the working shows the numbers put in.
 4. Test its values in the matching file in `tests/engines/`. `tests/integration/` already checks that it shows its working, loads its example and isn't cut off.
@@ -131,9 +131,18 @@ Panel tests open real windows, and are skipped when there is no display. On Linu
 
 | File in `engines/` | Covers |
 |---|---|
-| `calc_engine.py` | Balancing, stoichiometry, gases, equilibria, kinetics, the fraction cards and the working |
+| `calc_engine.py` | The place to import calculators from, and the working shown under each answer |
+| `stoich.py` | Molar mass, percent composition, balancing, net ionic equations, yields |
+| `solutions.py`, `gases.py` | Concentration, dilution, colligative properties, Beer-Lambert; gas laws |
+| `equilibria.py` | ICE tables, solubility, Q and K |
+| `energetics.py`, `electrochem.py` | Gibbs free energy, ΔH and ΔU; Nernst, E° with ΔG° and K |
+| `rates.py`, `bonds.py` | Rate laws, Arrhenius, enzymes; bond polarity and dipoles |
+| `formula_cards.py` | The fraction cards, electrolysis included, and how they are solved |
+| `common.py` | Constants, unit tables and helpers the calculators share |
 | `thermo.py`, `phases.py` | Reaction enthalpy and Hess's law; heating curves and phase diagrams |
-| `redox.py` | Oxidation numbers, redox balancing, standard cells |
+| `redox.py` | Redox equations, and the place to import the three below from |
+| `oxidation.py`, `half_reactions.py` | Oxidation numbers; balancing and joining half-reactions |
+| `potentials.py` | Table of standard reduction potentials, standard cells |
 | `phpka.py`, `aqueous.py` | pH, buffers and titrations; salt solutions and solubility |
 | `acid_base_engine.py` | Acidic and basic sites with rough pKa values |
 | `lab_engine.py`, `table_import.py` | Bench maths and statistics; reading CSV, text and Excel tables |
