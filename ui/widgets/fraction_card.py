@@ -203,7 +203,7 @@ class FractionCard(tk.Frame):
             box.bind("<FocusOut>", lambda _e: self.leave(key))
         if len(units) > 1:
             ttk.Combobox(frame, textvariable=self.unit[key], values=list(units), state="readonly",
-                         width=6).pack()
+                         width=max(6, *(len(u) + 1 for u in units))).pack()
         else:
             tk.Label(frame, text=next(iter(units)) or " ", bg=WHITE, fg=MUTED).pack()
         self.boxes[key] = box

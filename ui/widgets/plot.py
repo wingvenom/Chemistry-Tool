@@ -62,7 +62,11 @@ class Plot(tk.Canvas):
         self.series, self.curves, self.marks = [], [], []
         self.x_name = self.y_name = ""
         self.style, self.log_x, self.log_y = "Points", False, False
-        self.shade = None
+        self.regions, self.tool = [], "zoom"  # regions: (low, high, base at low, base at high, series index)
+        self.lines = []  # measured slopes: (xs, ys, [(x, y) dots], label)
+        # told of a range dragged out, a limit that was moved, and an x that was clicked
+        self.on_select = self.on_limit = self.on_point = None
+        self.limit = None  # the (region, side) being dragged
         self.empty_text = "No data yet."
         self.view, self.start = None, None  # view is in axis units (log10 of the value on a log axis)
         self.bind("<Configure>", lambda _e: self.draw())
@@ -71,7 +75,7 @@ class Plot(tk.Canvas):
         self.bind("<ButtonPress-1>", self.press)
         self.bind("<B1-Motion>", self.drag)
         self.bind("<ButtonRelease-1>", self.release)
-        self.bind("<Double-Button-1>", lambda _e: self.reset())
+        self.bind("<Double-Button-1>", self.double_click)
         # "break" keeps the wheel from also scrolling the page behind
         self.bind("<MouseWheel>", lambda e: self.wheel(e, 0.8 if e.delta > 0 else 1.25))
         self.bind("<Button-4>", lambda e: self.wheel(e, 0.8))
@@ -83,7 +87,13 @@ class Plot(tk.Canvas):
         self.series = [(s.name, np.asarray(s.x, float), np.asarray(s.y, float),
                         None if s.error is None else np.asarray(s.error, float)) for s in series]
         self.x_name, self.y_name = x_name, y_name
-        self.curves, self.marks, self.shade = [], [], None
+        self.curves, self.marks, self.regions, self.lines = [], [], [], []
+        self.reset()
+
+    def double_click(self, _event):
+        if self.tool in ("point", "between"):  # two quick clicks there are just two clicks
+            return
+        self.start = None
         self.reset()
 
     def reset(self):
@@ -145,12 +155,8 @@ class Plot(tk.Canvas):
             self.create_text(w / 2, h / 2, text=text, fill=MUTED, font=font(10), width=max(80, w - 60), justify=tk.CENTER)
             return
         x0, x1, y0, y1 = self.limits()
-        if self.shade:
-            a, b = (self.to_screen(float(self.axis(np.array(v), self.log_x)), y0)[0] for v in self.shade)
-            if math.isfinite(a + b):
-                a, b = max(left, min(a, b)), min(right, max(a, b))
-                if b > a:
-                    self.create_rectangle(a, top, b, bottom, fill="#f5f1fb", outline="")
+        for region in self.regions:
+            self.fill_region(region, box)
         self.draw_axes(box, (x0, x1, y0, y1))
         for index, (_name, x, y, error) in enumerate(self.series):
             colour = COLOURS[index % len(COLOURS)]
@@ -166,12 +172,77 @@ class Plot(tk.Canvas):
             ys = self.axis(np.asarray(curve(10 ** xs if self.log_x else xs), float), self.log_y)
             px, py = self.to_screen(xs, ys)
             self.polyline(px, py, colour, box, 2)
+        for number, region in enumerate(self.regions, 1):
+            self.draw_limits(number, region, box)
+        for xs, ys, dots, text in self.lines:
+            self.draw_line(xs, ys, dots, text, box)
         for x, y, text in self.marks:
             px, py = self.to_screen(float(self.axis(np.array(x), self.log_x)), float(self.axis(np.array(y), self.log_y)))
             if left <= px <= right and top <= py <= bottom:
                 self.create_line(px, py - 4, px, py - 12, fill=INK)
                 self.create_text(px, max(top + 6, py - 19), text=text, fill=INK, font=font(8, "bold"))
         self.legend(w)
+
+    def column(self, x):
+        """Screen x for a real x value, or None where a log axis can't show it."""
+        px = self.to_screen(float(self.axis(np.array(float(x)), self.log_x)), 0)[0]
+        return px if math.isfinite(px) else None
+
+    def fill_region(self, region, box):
+        """Colour the area that was measured: between the curve and its baseline."""
+        low, high, base_low, base_high, index = region
+        _name, x, y, _error = self.series[index]
+        order = np.argsort(x, kind="stable")
+        x, y = x[order], y[order]
+        x0, x1 = self.x_range()
+        a, b = max(low, x0), min(high, x1)
+        if a >= b:
+            return
+        good = np.isfinite(x) & np.isfinite(y)
+        x, y = x[good], y[good]
+        xs = x[(x > a) & (x < b)]
+        if len(xs) > 800:
+            xs = xs[::math.ceil(len(xs) / 800)]
+        xs = np.concatenate([[a], xs, [b]])
+        tops = np.interp(xs, x, y)
+        floor = np.interp(xs, [low, high], [base_low, base_high])
+        points = []
+        for line, step in ((tops, 1), (floor, -1)):
+            px, py = self.to_screen(self.axis(xs, self.log_x), self.axis(line, self.log_y))
+            py = np.clip(np.where(np.isfinite(py), py, box[3]), box[1], box[3])
+            points += [v for p in zip(px[::step].tolist(), py[::step].tolist()) for v in p]
+        if all(map(math.isfinite, points)):
+            self.create_polygon(*points, fill="#ddd2f0", outline="")
+            self.polyline(*self.to_screen(self.axis(xs, self.log_x), self.axis(floor, self.log_y)), MUTED, box, 1)
+
+    def draw_limits(self, number, region, box):
+        left, top, right, bottom = box
+        ends = [self.column(x) for x in region[:2]]
+        for px in ends:
+            if px is not None and left - 1 <= px <= right + 1:
+                self.create_line(px, top, px, bottom, fill="#a997cd", dash=(4, 3))
+                if self.tool == "integrate":  # something to take hold of
+                    self.create_rectangle(px - 4, bottom - 20, px + 4, bottom - 4, fill="#4b2e83", outline=WHITE)
+        if None not in ends and max(ends[0], left) < min(ends[1], right):
+            self.create_text((max(ends[0], left) + min(ends[1], right)) / 2, bottom - 12, text=number, fill="#4b2e83",
+                             font=font(9, "bold"))
+
+    def draw_line(self, xs, ys, dots, text, box):
+        """A tangent or the line between two points, with a dot where it was measured."""
+        left, top, right, bottom = box
+        if len(xs):
+            self.polyline(*self.to_screen(self.axis(xs, self.log_x), self.axis(ys, self.log_y)), "#a8761c", box, 2)
+        seen = []
+        for x, y in dots:
+            px, py = (float(v) for v in self.to_screen(self.axis(np.array(float(x)), self.log_x),
+                                                       self.axis(np.array(float(y)), self.log_y)))
+            if left - 1 <= px <= right + 1 and top - 1 <= py <= bottom + 1:
+                self.create_oval(px - 5, py - 5, px + 5, py + 5, fill="#f0d9a0", outline="#a8761c", width=2)
+                seen.append((px, py))
+        if seen and text:
+            px, py = seen[-1]
+            self.create_text(px + 9 if px < right - 30 else px - 9, py - 11 if py > top + 20 else py + 11, text=text,
+                             anchor="w" if px < right - 30 else "e", fill="#7d5510", font=font(9, "bold"))
 
     def draw_axes(self, box, limits):
         left, top, right, bottom = box
@@ -291,6 +362,7 @@ class Plot(tk.Canvas):
     def read(self, e):
         """Show the nearest point, if there is one close by."""
         self.delete("cursor")
+        self.config(cursor="sb_h_double_arrow" if self.limit_at(e.x, e.y) else "crosshair")
         left, top, right, bottom = self.box()
         if not self.series or not (left <= e.x <= right and top <= e.y <= bottom):
             return
@@ -314,17 +386,56 @@ class Plot(tk.Canvas):
         x0, y0, x1, y1 = self.bbox(item)
         self.tag_lower(self.create_rectangle(x0 - 5, y0 - 2, x1 + 5, y1 + 2, fill=INK, outline="", tags="cursor"), item)
 
+    def limit_at(self, px, py):
+        """(region number, 0 or 1) for a limit under the mouse, when integrating."""
+        left, top, right, bottom = self.box()
+        if self.tool != "integrate" or not top <= py <= bottom:
+            return None
+        near = [(abs(at - px), n, side) for n, region in enumerate(self.regions) for side in (0, 1)
+                if (at := self.column(region[side])) is not None and abs(at - px) <= 6 and left - 1 <= at <= right + 1]
+        return min(near)[1:] if near else None
+
+    def value_at(self, px):
+        """The real x under a screen position, kept inside the graph."""
+        left, _, right, _ = self.box()
+        x = self.to_axis(max(left, min(right, px)), 0)[0]
+        return 10 ** x if self.log_x else x
+
     def press(self, e):
-        self.start = (e.x, e.y) if self.series else None
+        self.limit = self.limit_at(e.x, e.y) if self.series else None
+        self.start = (e.x, e.y) if self.series and not self.limit else None
 
     def drag(self, e):
-        if self.start:
-            self.delete("cursor")
+        self.delete("cursor")
+        _, top, _, bottom = self.box()
+        if self.limit:
+            px = self.column(self.value_at(e.x))
+            self.create_line(px, top, px, bottom, fill=INK, width=2, tags="cursor")
+        elif self.start and self.tool == "between":
+            self.create_line(*self.start, e.x, e.y, fill="#4b2e83", width=2, tags="cursor")
+        elif self.start and self.tool == "point":
+            pass
+        elif self.start and self.tool == "integrate":
+            a, b = (self.column(self.value_at(x)) for x in (self.start[0], e.x))
+            self.create_rectangle(a, top, b, bottom, outline="#4b2e83", width=2, tags="cursor")
+        elif self.start:
             self.create_rectangle(*self.start, e.x, e.y, outline=INK, dash=(4, 3), tags="cursor")
 
     def release(self, e):
-        start, self.start = self.start, None
+        (start, self.start), (limit, self.limit) = (self.start, None), (self.limit, None)
         self.delete("cursor")
+        if limit:
+            if self.on_limit:
+                self.on_limit(*limit, self.value_at(e.x))
+            return
+        if self.tool == "point" or self.tool == "between" and start and abs(e.x - start[0]) <= 4:
+            if start and self.on_point:
+                self.on_point(self.value_at(e.x))
+            return
+        if self.tool in ("integrate", "between"):
+            if start and abs(e.x - start[0]) > 4 and self.on_select:
+                self.on_select(*sorted((self.value_at(start[0]), self.value_at(e.x))))
+            return
         if start and abs(e.x - start[0]) > 8 and abs(e.y - start[1]) > 8:
             (ax, ay), (bx, by) = self.to_axis(*start), self.to_axis(e.x, e.y)
             self.zoom_to(min(ax, bx), max(ax, bx), min(ay, by), max(ay, by))

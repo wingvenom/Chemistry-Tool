@@ -3,7 +3,9 @@ import time
 import tkinter as tk
 from tkinter import ttk
 
-from ui.theme import (ACTIVE, CARD, EDGE, ERROR, INK, MUTED, PURPLE, UI_FONT, WHITE, apply_theme, font, hairline)
+from ui.widgets.flow import Flow, Page
+from ui.widgets.sound import Alarm
+from ui.theme import (ACTIVE, CARD, EDGE, ERROR, INK, MUTED, PURPLE, UI_FONT, WHITE, font, hairline)
 
 
 def clock(seconds, tenths=False):
@@ -46,6 +48,9 @@ def read_duration(text):
     return seconds
 
 
+MORE = (("+1 s", 1), ("+5 s", 5), ("+10 s", 10), ("+1 min", 60))
+
+
 class Timer:
     """Kept as a finishing time on the computer's clock, so a busy or sleeping app can't make it run slow."""
 
@@ -67,6 +72,18 @@ class Timer:
             self.held = max(0.0, self.end - self.now())
         else:
             self.end, self.held = self.now() + self.held, None
+
+    def add(self, seconds):
+        """More time, whether it is running, paused or already done."""
+        if self.rang:
+            self.seconds = seconds
+            self.restart()
+            return
+        self.seconds += seconds
+        if self.held is not None:
+            self.held += seconds
+        else:
+            self.end += seconds
 
     def restart(self, seconds=None):
         self.end, self.held, self.rang = self.now() + (seconds or self.seconds), None, False
@@ -96,8 +113,10 @@ class Stopwatch:
 class TimerBoard:
     """All the timers, one clock tick for them, and the alert when one finishes."""
 
-    def __init__(self, root, now=time.time):
+    def __init__(self, root, now=time.time, alarm=None):
         self.root, self.now = root, now
+        self.alarm, self.silent = alarm or Alarm(), False
+        root.bind("<Destroy>", lambda e: self.alarm.stop() if e.widget is root else None, add="+")
         self.timers, self.watch = [], Stopwatch(now)
         self.watchers = []  # called on every tick and change
         self.job, self.rings, self.banners, self.title = None, 0, {}, None
@@ -138,14 +157,18 @@ class TimerBoard:
                 self.alert(timer)
         if self.rings:
             self.rings -= 1
-            if self.rings % 5 == 0:  # about once a second
+            self.alarm.keep_going()
+            if self.silent and self.rings % 5 == 0:  # no player: the system bell, about once a second
                 self.root.bell()
+            if not self.rings:
+                self.alarm.stop()
         self.tell()
         if self.busy() or self.rings or self.watch.since is not None:
             self.job = self.root.after(200, self.tick)
 
     def alert(self, timer):
-        self.rings = 30 * 5  # half a minute, or until it is dismissed
+        self.rings = 60 * 5  # a minute, or until it is dismissed
+        self.silent = not self.alarm.start()
         if self.title is None:
             self.title = self.root.title()
         self.root.title(f"⏰ {timer.name} is done")
@@ -157,7 +180,9 @@ class TimerBoard:
         tk.Label(words, text=timer.name, bg=WHITE, fg=INK, font=font(13, "bold"), anchor="w").pack(fill=tk.X)
         tk.Label(words, text=f"{clock(timer.seconds)} is up (finished at {time.strftime('%H:%M:%S', time.localtime(timer.end))})",
                  bg=WHITE, fg=MUTED, font=UI_FONT, anchor="w").pack(fill=tk.X)
-        ttk.Button(banner, text="+5 min", command=lambda: self.more(timer, 300), takefocus=False).pack(side=tk.LEFT, padx=4)
+        for text, seconds in (("+1 min", 60), ("+5 min", 300)):
+            ttk.Button(banner, text=text, width=-5, command=lambda s=seconds: self.more(timer, s), takefocus=False).pack(
+                side=tk.LEFT, padx=2)
         ttk.Button(banner, text="Dismiss", style="Primary.TButton", takefocus=False,
                    command=lambda: (self.dismiss(timer), self.wake())).pack(side=tk.LEFT, padx=4)
         self.banners[timer] = banner
@@ -171,7 +196,7 @@ class TimerBoard:
     def more(self, timer, seconds):
         self.dismiss(timer)
         if timer in self.timers:
-            timer.restart(seconds)
+            timer.add(seconds)
         self.wake()
 
     def dismiss(self, timer):
@@ -180,6 +205,8 @@ class TimerBoard:
             banner.destroy()
         self.stack()
         if not self.banners:
+            if self.rings:
+                self.alarm.stop()
             self.rings = 0
             if self.title is not None:
                 self.root.title(self.title)
@@ -187,14 +214,14 @@ class TimerBoard:
         self.tell()
 
 
-class TimerView(tk.Frame):
+class TimerView(Page):
     """The Timer tab. It only shows and edits the board it is given."""
 
     def __init__(self, parent, board):
-        super().__init__(parent, bg=WHITE, padx=14, pady=10)
-        apply_theme(self)
+        super().__init__(parent)
         self.board, self.cards = board, {}
-        new = tk.Frame(self, bg=CARD, highlightthickness=1, highlightbackground=EDGE, padx=12, pady=10)
+        body = self.body
+        new = tk.Frame(body, bg=CARD, highlightthickness=1, highlightbackground=EDGE, padx=12, pady=10)
         new.pack(fill=tk.X)
         look = dict(font=UI_FONT, relief=tk.FLAT, bd=4, bg=WHITE, fg=INK, highlightthickness=1,
                     highlightbackground=EDGE, highlightcolor=PURPLE)
@@ -209,45 +236,47 @@ class TimerView(tk.Frame):
         ttk.Button(new, text="Start", style="Primary.TButton", command=self.start).grid(row=1, column=2)
         for box in (self.name, self.time):
             box.bind("<Return>", lambda _e: self.start())
-        quick = tk.Frame(new, bg=CARD)
-        quick.grid(row=2, column=0, columnspan=3, sticky="w", pady=(8, 0))
-        for text in ("1:00", "5:00", "10:00", "15:00", "30:00", "60:00"):
-            ttk.Button(quick, text=text, style="Small.TButton", width=5, takefocus=False,
-                       command=lambda t=text: self.fill(t)).pack(side=tk.LEFT, padx=(0, 4))
-        self.note = tk.Label(self, bg=WHITE, fg=MUTED, font=font(9), anchor="w", justify=tk.LEFT,
+        for row, words, buttons in (
+                (2, "Set", [(t, lambda t=t: self.fill(t)) for t in ("1:00", "5:00", "10:00", "15:00", "30:00", "60:00")]),
+                (3, "Add", [(t, lambda s=s: self.add_time(s)) for t, s in MORE] + [("Clear", lambda: self.fill("0:00"))])):
+            line = tk.Frame(new, bg=CARD)
+            line.grid(row=row, column=0, columnspan=3, sticky="ew", pady=(8 if row == 2 else 4, 0))
+            line.columnconfigure(1, weight=1)
+            tk.Label(line, text=words, bg=CARD, fg=MUTED, font=font(9), width=4, anchor="w").grid(row=0, column=0, sticky="nw", pady=(3, 0))
+            flow = Flow(line, CARD)
+            flow.grid(row=0, column=1, sticky="ew")
+            for text, command in buttons:
+                ttk.Button(flow, text=text, style="Small.TButton", width=-4, takefocus=False, command=command)
+            flow.arrange()
+        self.note = tk.Label(body, bg=WHITE, fg=MUTED, font=font(9), anchor="w", justify=tk.LEFT,
                              text="A plain number is minutes. Timers keep going when this panel is closed, but not when the app is.")
-        self.note.pack(fill=tk.X, pady=(6, 4))
+        self.note.pack(fill=tk.X, pady=(6, 2))
+        sound = Flow(body, WHITE, gap=6)
+        sound.pack(fill=tk.X, pady=(0, 4))
+        ttk.Button(sound, text="Test sound", style="Small.TButton", command=self.test_sound, takefocus=False)
+        sound.arrange()
         self.note.bind("<Configure>", lambda e: self.note.config(wraplength=max(200, e.width - 8)))
 
-        watch = tk.Frame(self, bg=WHITE)
-        watch.pack(side=tk.BOTTOM, fill=tk.X)
+        self.list = tk.Frame(body, bg=WHITE)
+        self.list.pack(fill=tk.X)
+        watch = tk.Frame(body, bg=WHITE)
+        watch.pack(fill=tk.X)
         hairline(watch).pack(fill=tk.X, pady=(8, 8))
         tk.Label(watch, text="Stopwatch", bg=WHITE, fg=MUTED, font=font(9), anchor="w").pack(fill=tk.X)
         row = tk.Frame(watch, bg=WHITE)
         row.pack(fill=tk.X)
         self.elapsed = tk.Label(row, bg=WHITE, fg=INK, font=font(18, "bold"), width=8, anchor="w")
         self.elapsed.pack(side=tk.LEFT, padx=(0, 8))
-        self.go = ttk.Button(row, text="Start", width=7, takefocus=False,
+        tools = Flow(row, WHITE)
+        tools.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.go = ttk.Button(tools, text="Start", width=-5, takefocus=False,
                              command=lambda: (board.watch.toggle(), board.wake()))
-        self.go.pack(side=tk.LEFT, padx=2)
-        ttk.Button(row, text="Lap", width=5, takefocus=False,
-                   command=lambda: (board.watch.lap(), board.wake())).pack(side=tk.LEFT, padx=2)
-        ttk.Button(row, text="Reset", width=6, takefocus=False,
-                   command=lambda: (board.watch.reset(), board.wake())).pack(side=tk.LEFT, padx=2)
+        ttk.Button(tools, text="Lap", width=-4, takefocus=False, command=lambda: (board.watch.lap(), board.wake()))
+        ttk.Button(tools, text="Reset", width=-5, takefocus=False, command=lambda: (board.watch.reset(), board.wake()))
+        tools.arrange()
         self.laps = tk.Label(watch, bg=WHITE, fg=INK, font=font(9), justify=tk.LEFT, anchor="w")
         self.laps.pack(fill=tk.X, pady=(4, 0))
 
-        outer = tk.Frame(self, bg=WHITE)
-        outer.pack(fill=tk.BOTH, expand=True)
-        self.page = tk.Canvas(outer, bg=WHITE, highlightthickness=0, width=50, height=50)
-        bar = ttk.Scrollbar(outer, orient=tk.VERTICAL, command=self.page.yview)
-        self.page.config(yscrollcommand=bar.set)
-        bar.pack(side=tk.RIGHT, fill=tk.Y)
-        self.page.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        self.list = tk.Frame(self.page, bg=WHITE)
-        window = self.page.create_window(0, 0, window=self.list, anchor="nw")
-        self.page.bind("<Configure>", lambda e: self.page.itemconfig(window, width=e.width))
-        self.list.bind("<Configure>", lambda _e: self.page.config(scrollregion=self.page.bbox("all")))
         board.watchers.append(self.refresh)
         self.bind("<Destroy>", self.gone, add="+")
         self.refresh()
@@ -259,6 +288,24 @@ class TimerView(tk.Frame):
     def fill(self, text):
         self.time.delete(0, tk.END)
         self.time.insert(0, text)
+
+    def add_time(self, seconds):
+        """Add to what is typed. An empty or unreadable time counts as zero."""
+        try:
+            now = read_duration(self.time.get())
+        except ValueError:
+            now = 0
+        self.fill(clock(min(100 * 3600, now + seconds)))
+
+    def test_sound(self):
+        if self.board.rings:
+            return  # the real alarm is already sounding
+        if self.board.alarm.start(loop=False):
+            self.note.config(text="Playing now. Heard nothing? Turn up the volume, and check the app isn't muted in your "
+                                  "computer's volume mixer.", fg=MUTED)
+        else:
+            self.bell()
+            self.note.config(text="No sound player was found, so the alarm will use the system beep.", fg=ERROR)
 
     def start(self):
         try:
@@ -275,17 +322,20 @@ class TimerView(tk.Frame):
         frame.pack(fill=tk.X, pady=3)
         words = tk.Frame(frame, bg=CARD)  # the name gets its own line, so a narrow panel never hides it
         words.pack(fill=tk.X)
-        tools = tk.Frame(frame, bg=CARD)
-        tools.pack(fill=tk.X, pady=(0, 6))
+        tools = Flow(frame, CARD)
+        tools.pack(fill=tk.X, pady=(2, 8))
         name = tk.Label(words, text=timer.name, bg=CARD, fg=INK, font=font(11, "bold"), anchor="w")
         left = tk.Label(words, bg=CARD, fg=PURPLE, font=font(18, "bold"), anchor="e")
-        ttk.Button(tools, text="✕", width=2, style="Small.TButton", takefocus=False,
-                   command=lambda: (self.board.remove(timer), self.board.wake())).pack(side=tk.RIGHT, padx=(6, 0))
-        ttk.Button(tools, text="Restart", width=7, style="Small.TButton", takefocus=False,
-                   command=lambda: (self.board.dismiss(timer), timer.restart(), self.board.wake())).pack(side=tk.RIGHT, padx=2)
-        pause = ttk.Button(tools, width=7, style="Small.TButton", takefocus=False,
+        for text, seconds in MORE:
+            ttk.Button(tools, text=text, width=-4, style="Small.TButton", takefocus=False,
+                       command=lambda s=seconds: self.board.more(timer, s))
+        pause = ttk.Button(tools, text="Resume", width=-7, style="Small.TButton", takefocus=False,  # the longer of its two words
                            command=lambda: (timer.toggle(), self.board.wake()))
-        pause.pack(side=tk.RIGHT, padx=2)
+        ttk.Button(tools, text="Restart", width=-7, style="Small.TButton", takefocus=False,
+                   command=lambda: (self.board.dismiss(timer), timer.restart(), self.board.wake()))
+        ttk.Button(tools, text="✕", width=-2, style="Small.TButton", takefocus=False,
+                   command=lambda: (self.board.remove(timer), self.board.wake()))
+        tools.arrange()
         left.pack(side=tk.RIGHT, padx=8)
         name.pack(side=tk.LEFT, fill=tk.X, expand=True)
         track = tk.Frame(frame, bg=ACTIVE, height=3)
@@ -297,6 +347,7 @@ class TimerView(tk.Frame):
     def refresh(self):
         for timer in [t for t in self.cards if t not in self.board.timers]:
             self.cards.pop(timer)[0].destroy()
+            self.list.config(height=1)
         for timer in self.board.timers:
             if timer not in self.cards:
                 self.cards[timer] = self.card(timer)

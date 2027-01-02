@@ -723,6 +723,8 @@ def work_lines(steps):
 
 class ChemCalculatorsPanel(tk.Frame):
     title, catalog, cards = "Chemistry calculators", CALCULATORS, CARDS
+    chooser = Segmented  # how short lists of choices are shown
+    unit_buttons = 0  # show this many units or fewer as buttons instead of a dropdown
     widgets = {}  # (calculator, form) -> a card class taking (parent, panel), for panels that bring their own
 
     def __init__(self, parent, open_acid_base=None):
@@ -790,7 +792,7 @@ class ChemCalculatorsPanel(tk.Frame):
         picks.columnconfigure((1, 3), weight=1)
         self.form_label = tk.Label(picks, text="Equation", bg=BG, fg=MUTED)
         self.form_label.grid(row=0, column=0)
-        self.form_box = Segmented(picks, command=self.show_form)
+        self.form_box = self.chooser(picks, command=self.show_form)
         self.form_box.grid(row=0, column=1, sticky="ew", padx=4)
         self.target_label = tk.Label(picks, text="Solve for", bg=BG, fg=MUTED)
         self.target_label.grid(row=0, column=2, padx=(8, 0))
@@ -943,7 +945,7 @@ class ChemCalculatorsPanel(tk.Frame):
             tk.Label(self.form, text=f["label"], bg=BG, fg=INK, anchor="w").grid(row=row, column=0, sticky="w")
             unit = None
             if f["kind"] == "choice" and len(f["choices"]) <= 4:
-                widget = Segmented(self.form, f["choices"])
+                widget = self.chooser(self.form, f["choices"])
                 widget.choice.trace_add("write", self.live)
                 widget.grid(row=row, column=1, columnspan=2, sticky="ew", padx=(8, 0), pady=3)
             elif f["kind"] == "choice":
@@ -953,7 +955,12 @@ class ChemCalculatorsPanel(tk.Frame):
                 widget.grid(row=row, column=1, columnspan=2, sticky="ew", padx=(8, 0), pady=3)
             else:
                 widget = self.entry(self.form, row=row, column=1, padx=(8, 0), pady=3)
-                if f["units"]:
+                if f["units"] and len(f["units"]) <= self.unit_buttons:
+                    unit = self.chooser(self.form, list(f["units"]))
+                    unit.choice.trace_add("write", self.live)
+                    unit.config(width=sum(c.winfo_reqwidth() + 4 for c in unit.winfo_children()))
+                    unit.grid(row=row, column=2, padx=(6, 0))
+                elif f["units"]:
                     unit = ttk.Combobox(self.form, values=list(f["units"]), state="readonly", width=9)
                     unit.current(0)
                     unit.bind("<<ComboboxSelected>>", self.live)

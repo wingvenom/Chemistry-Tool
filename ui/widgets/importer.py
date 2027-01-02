@@ -6,6 +6,7 @@ from engines import table_import as ti
 from ui.panels.widgets import Debounce
 from ui.theme import (ACTIVE, BAR, CARD, EDGE, ERROR, ERROR_BG, INK, MUTED, PURPLE, UI_FONT, WHITE, apply_theme,
                       font, hairline)
+from ui.widgets.flow import Choices, Flow, fit
 from ui.widgets.plot import Plot
 
 ROW, HEAD, GUTTER = 22, 46, 54
@@ -43,27 +44,36 @@ class Importer(tk.Frame):
         tk.Label(head, text=self.title, bg=CARD, fg=MUTED, font=UI_FONT).pack(side=tk.LEFT, padx=10)
         hairline(self).pack(fill=tk.X)
 
-        options = tk.Frame(self, bg=CARD, padx=16, pady=8)
-        options.pack(fill=tk.X)
+        options = Flow(self, CARD, gap=10)
+        options.pack(fill=tk.X, padx=16, pady=8)
 
-        def choice(label, values, current, command, width):
-            tk.Label(options, text=label, bg=CARD, fg=MUTED, font=font(9)).pack(side=tk.LEFT, padx=(0, 4))
-            box = ttk.Combobox(options, values=values, state="readonly", width=width)
-            box.set(current)
-            box.bind("<<ComboboxSelected>>", lambda _e: (box.selection_clear(), self.grid_view.focus_set(), command()))
-            box.pack(side=tk.LEFT, padx=(0, 14))
+        def choice(label, values, current, command, buttons=False):
+            pair = tk.Frame(options, bg=CARD)
+            tk.Label(pair, text=label, bg=CARD, fg=MUTED, font=font(9)).pack(side=tk.LEFT, padx=(0, 6))
+            if buttons:
+                box = Choices(pair, values, lambda: (self.grid_view.focus_set(), command()), bg=CARD)
+                box.set(current)
+                box.config(width=sum(c.winfo_reqwidth() + 4 for c in box.winfo_children()))
+            else:
+                box = ttk.Combobox(pair, values=values, state="readonly")
+                box.set(current)
+                fit(box)
+                box.bind("<<ComboboxSelected>>", lambda _e: (box.selection_clear(), self.grid_view.focus_set(), command()))
+            box.pack(side=tk.LEFT)
+            box.pair = pair
             return box
 
         self.sheet = self.delimiter = self.decimal = None
         if self.table.sheets:
-            self.sheet = choice("Sheet", self.table.sheets, self.table.sheet, self.reload, 18)
+            self.sheet = choice("Sheet", self.table.sheets, self.table.sheet, self.reload)
         else:
-            self.delimiter = choice("Columns split by", list(ti.DELIMITERS), self.delimiter_name(), self.reload, 10)
+            self.delimiter = choice("Columns split by", list(ti.DELIMITERS), self.delimiter_name(), self.reload, True)
             self.decimal = choice("Decimals look like", list(MARKS), "1,5" if self.table.decimal == "," else "1.5",
-                                  self.reload, 5)
-        self.preset = choice("Preset", list(ti.load_presets()), "", self.use_preset, 16)
-        ttk.Button(options, text="Save as preset", style="Small.TButton", takefocus=False,
-                   command=self.save_preset).pack(side=tk.LEFT)
+                                  self.reload, True)
+        self.options = options
+        self.preset = choice("Preset", ["Choose…", *ti.load_presets()], "Choose…", self.use_preset)
+        ttk.Button(options, text="Save as preset", style="Small.TButton", takefocus=False, command=self.save_preset)
+        self.list_presets()
 
         # the buttons are packed before the grid, so a short window never hides them
         foot = tk.Frame(self, bg=CARD, padx=16, pady=10)
@@ -121,6 +131,20 @@ class Importer(tk.Frame):
             g.bind(key, lambda _e, action=action: (action(), "break")[1])
         g.bind("<Key>", lambda _e: "break")  # the main window's shortcuts stay off while this is open
         self.bind("<Destroy>", self.stopped, add="+")
+
+    def list_presets(self):
+        """The list only appears once there is a preset to choose."""
+        names = list(ti.load_presets())
+        self.preset.config(values=names)
+        fit(self.preset)
+        if not names:
+            self.preset.pack_forget()
+            self.preset.pair.winfo_children()[0].config(text="No presets yet")
+        elif not self.preset.winfo_manager():
+            self.preset.pair.winfo_children()[0].config(text="Preset")
+            self.preset.pack(side=tk.LEFT)
+        self.update_idletasks()
+        self.options.arrange()
 
     def stopped(self, e):
         if e.widget is self and self.scroll_job:
@@ -190,8 +214,8 @@ class Importer(tk.Frame):
         except (ValueError, OSError) as exc:
             self.say(f"Couldn't save the preset: {exc}", bad=True)
             return
-        self.preset.config(values=list(ti.load_presets()))
         self.preset.set(name)
+        self.list_presets()
         self.say(f"Saved the preset “{name}”.")
 
     def changed(self):

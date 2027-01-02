@@ -1,4 +1,5 @@
 """The Lab panel, graph, drag-bar importer and timers, driven the way a person would."""
+import math
 import pathlib
 import sys
 import types
@@ -103,13 +104,18 @@ def test_unit_and_concentration_cards(root, lab):
     card = lab.card
     card.quantity.set("Temperature")
     card.new_quantity()
-    card.value.delete(0, "end")
-    card.value.insert(0, "25")
-    card.show()
-    assert card.shown["K"].cget("text") == "298.15"
-    card.value.insert("end", "x")
-    card.show()
-    assert card.shown["K"].cget("text") == "" and "not a number" in card.message.cget("text")
+    boxes = card.grid_box.boxes
+    assert boxes["K"].get() == "298.15"
+    boxes["°F"].focus_force()
+    wait(root, 50)  # clicking into a box selects what is there, so typing replaces it
+    for key in "212":  # typing in any box drives the rest
+        boxes["°F"].event_generate(f"<KeyPress-{key}>")
+        boxes["°F"].event_generate(f"<KeyRelease-{key}>")
+    assert boxes["°C"].get() == "100" and boxes["°F"].get() == "212"
+    card.grid_box.set("K", "-5")
+    assert boxes["°C"].get() == "" and "absolute zero" in card.message.cget("text")
+    card.grid_box.set("K", "5x")
+    assert "not a number" in card.message.cget("text")
     lab.choice.set("Concentration converter")
     lab.show_calculator()
     lab.card.from_drawing()
@@ -117,7 +123,13 @@ def test_unit_and_concentration_cards(root, lab):
     lab.card.mass.delete(0, "end")
     lab.card.mass.insert(0, "Na(")  # half typed
     lab.card.show()
-    assert lab.card.shown["mM"].cget("text") == "–"
+    boxes = lab.card.grid_box.boxes
+    assert boxes["mM"].get() == "1000" and boxes["g/L"].get() == ""  # same-kind units still convert
+    lab.card.mass.insert("end", "Cl)2")
+    lab.card.mass.delete(0, "end")
+    lab.card.mass.insert(0, "NaCl")
+    lab.card.show()
+    assert float(boxes["% w/v"].get()) == pytest.approx(5.844, abs=.001)
 
 
 def test_uncertainty_card_keeps_values_while_the_formula_changes(root, lab):
@@ -208,18 +220,115 @@ def test_graph_view(root, lab, tmp_path, monkeypatch):
     view = lab.views["graphs"]
     x = np.linspace(0, 10, 200)
     view.use(ti.DataSet("t", [ti.Series("s", list(x), list(np.exp(-(x - 5) ** 2)))], 2))
-    for var in (view.peaks, view.area):
-        var.set(True)
+    view.peaks.set(True)
     view.fit.set("Quadratic")
     view.redraw()
     text = view.info.get("1.0", "end")
-    assert "1 peak over" in text and "Area in view: 1.77" in text and "R²" in text and "2 cell(s)" in text
+    assert "1 peak over" in text and "R²" in text and "2 cell(s)" in text
     view.plot.zoom_to(4, 6, 0, 1)
     wait(root)
     assert "in view)" in view.info.get("1.0", "end")
     monkeypatch.setattr(panel.filedialog, "asksaveasfilename", lambda **_k: str(tmp_path / "g.png"))
     view.export()
     assert (tmp_path / "g.png").stat().st_size > 1000 and lab.current_plot() is view.plot
+
+
+# ---------- measuring on the graph ----------
+@pytest.fixture
+def graph(root, lab):
+    lab.show_view("graphs")
+    view = lab.views["graphs"]
+    x = np.linspace(0, 10, 201)
+    two = np.exp(-(x - 3) ** 2 / 0.18) + 2 * np.exp(-(x - 7) ** 2 / 0.18)
+    view.use(ti.DataSet("t", [ti.Series("peaks", list(x), list(two)), ti.Series("square", list(x), list(x ** 2))], 0))
+    wait(root)
+    return view
+
+
+def mouse(root, view, x0, x1=None):
+    """Click at an x on the graph, or drag from one to another."""
+    p = view.plot
+    y = int(sum(p.box()[1::2]) / 2)
+    a = round(p.column(x0))
+    b = a if x1 is None else round(p.column(x1))
+    p.event_generate("<ButtonPress-1>", x=a, y=y)
+    if b != a:
+        p.event_generate("<B1-Motion>", x=(a + b) // 2, y=y)
+        p.event_generate("<B1-Motion>", x=b, y=y)
+    p.event_generate("<ButtonRelease-1>", x=b, y=y)
+    root.update()
+
+
+def pick(root, view, tool):
+    view.tool.set(tool)
+    view.change_tool()
+    wait(root)
+
+
+def rows(tree):
+    return [list(map(str, tree.item(i)["values"])) for i in tree.get_children()]
+
+
+def test_integrating_with_the_mouse(root, graph):
+    each = math.sqrt(0.18 * math.pi)
+    pick(root, graph, "Integrate")
+    mouse(root, graph, 1.5, 4.5)
+    mouse(root, graph, 8.5, 5.5)  # backwards works too
+    got = rows(graph.areas)
+    assert [float(r[3]) for r in got] == pytest.approx([each, 2 * each], rel=2e-3)
+    assert [float(r[4]) for r in got] == pytest.approx([33.33, 66.67], abs=.1)
+    assert graph.plot.view is None  # it measured, and didn't zoom
+    low, high = graph.regions[0][0]
+    p = graph.plot
+    p.event_generate("<ButtonPress-1>", x=round(p.column(high)), y=int(p.box()[3] - 12))
+    p.event_generate("<B1-Motion>", x=round(p.column(3)), y=int(p.box()[3] - 12))
+    p.event_generate("<ButtonRelease-1>", x=round(p.column(3)), y=int(p.box()[3] - 12))
+    root.update()
+    assert graph.regions[0][0] == (low, pytest.approx(3, abs=.05)) and len(graph.regions[0]) == 2
+    graph.baseline.set("Down to zero")
+    graph.redraw()
+    assert float(rows(graph.areas)[0][3]) == pytest.approx(each / 2, rel=.05)
+    graph.add_peaks()
+    assert [float(r[3]) for r in rows(graph.areas)] == pytest.approx([each, 2 * each], rel=.02)
+    graph.areas.selection_set(graph.areas.get_children()[0])
+    graph.remove_region()
+    assert len(rows(graph.areas)) == 1
+    graph.copy_areas()
+    assert root.clipboard_get().startswith("No.\tFrom\tTo\tArea")
+
+
+def test_slope_tools(root, graph):
+    graph.series.set(graph.series.values[1])
+    graph.change_series()
+    graph.fit.set("Quadratic")
+    pick(root, graph, "Slope at a point")
+    mouse(root, graph, 4)
+    row = rows(graph.slope_table)[0]
+    at = float(row[1])
+    assert at == pytest.approx(4, abs=.06) and float(row[4]) == pytest.approx(2 * at) == pytest.approx(float(row[5]))
+    pick(root, graph, "Slope between points")
+    mouse(root, graph, 2, 6)
+    a, b = map(float, rows(graph.slope_table)[1][1].split(" to "))
+    assert float(rows(graph.slope_table)[1][4]) == pytest.approx(a + b, rel=1e-4)
+    mouse(root, graph, 1)  # two clicks do the same as a drag
+    assert len(rows(graph.slope_table)) == 2 and graph.first is not None
+    mouse(root, graph, 3)
+    assert len(rows(graph.slope_table)) == 3 and graph.first is None
+    graph.at.insert(0, "5")
+    graph.type_slope()
+    assert rows(graph.slope_table)[3][4] == "10" and not graph.at.get()
+    graph.at.insert(0, "50")
+    graph.type_slope()
+    assert "outside the data" in graph.slope_trouble.cget("text") and len(rows(graph.slope_table)) == 4
+    for log in (True, False):
+        graph.log_x.set(log)
+        graph.log_y.set(log)
+        graph.redraw()
+    graph.series.set(graph.series.values[0])
+    graph.change_series()
+    assert not rows(graph.slope_table)  # each series keeps its own
+    graph.use(graph.data)
+    assert not graph.slopes and graph.plot.tool == "zoom" and not graph.slope_box.winfo_ismapped()
 
 
 # ---------- importer ----------
@@ -429,9 +538,105 @@ def test_clock():
     assert timers.clock(61.26, tenths=True) == "1:01.2"
 
 
+class Quiet:
+    """An alarm that only remembers what it was told."""
+
+    def __init__(self, works=True):
+        self.works, self.said = works, []
+
+    def start(self, loop=True):
+        self.said.append("start" if loop else "test")
+        return self.works
+
+    def stop(self):
+        self.said.append("stop")
+
+    def keep_going(self):
+        pass
+
+
+@pytest.mark.parametrize("state", ["running", "paused", "done"])
+def test_adding_time(root, state):
+    at = [0.0]
+    board = timers.TimerBoard(root, now=lambda: at[0], alarm=Quiet())
+    t = board.add("A", 60)
+    at[0] = 20
+    if state == "paused":
+        t.toggle()
+    if state == "done":
+        at[0] = 61
+        board.tick()
+        assert t.rang
+    board.more(t, 10)
+    assert t.left() == {"running": 50, "paused": 50, "done": 10}[state] and not t.rang and not board.banners
+    assert (t.held is not None) == (state == "paused")
+    board.remove(t)
+
+
+def test_time_buttons_on_the_form(root):
+    view = timers.TimerView(root, timers.TimerBoard(root, alarm=Quiet()))
+    view.fill("5:00")
+    for seconds in (1, 5, 10):
+        view.add_time(seconds)
+    assert view.time.get() == "5:16"
+    view.fill("")
+    view.add_time(10)
+    assert view.time.get() == "0:10"
+
+
+def test_the_alarm_sounds_until_dismissed(root):
+    at, rung = [0.0], []
+    board = timers.TimerBoard(root, now=lambda: at[0], alarm=Quiet())
+    a, b = board.add("A", 5), board.add("B", 5)
+    at[0] = 6
+    board.tick()
+    assert board.alarm.said == ["start", "start"]
+    board.dismiss(a)
+    assert "stop" not in board.alarm.said  # B still needs dismissing
+    board.dismiss(b)
+    assert board.alarm.said[-1] == "stop"
+    root.bell = lambda *_a: rung.append(1)
+    mute = timers.TimerBoard(root, now=lambda: at[0], alarm=Quiet(works=False))
+    mute.add("C", 1)
+    at[0] = 9
+    for _ in range(6):
+        mute.tick()
+        if mute.job:
+            root.after_cancel(mute.job)
+            mute.job = None
+    assert rung  # no player: the system bell instead
+    for t in list(mute.timers):
+        mute.remove(t)
+
+
+def test_alarm_on_windows(monkeypatch, tmp_path):
+    import wave
+    from ui.widgets import sound
+    calls = []
+    fake = types.SimpleNamespace(SND_FILENAME=1, SND_ASYNC=2, SND_NODEFAULT=4, SND_LOOP=8,
+                                 PlaySound=lambda path, flags: calls.append((path, flags)))
+    monkeypatch.setitem(sys.modules, "winsound", fake)
+    monkeypatch.setattr(sound.sys, "platform", "win32")
+    monkeypatch.setattr(sound.tempfile, "gettempdir", lambda: str(tmp_path))
+    alarm = sound.Alarm()
+    assert alarm.start() and calls[-1] == (str(tmp_path / "chemistry_tool_alarm.wav"), 15)
+    alarm.keep_going()
+    alarm.stop()
+    assert calls[-1] == (None, 0) and alarm.start(loop=False) and calls[-1][1] == 7
+    with wave.open(str(tmp_path / "chemistry_tool_alarm.wav")) as w:
+        assert w.getnframes() / w.getframerate() == pytest.approx(2)
+        assert max(np.abs(np.frombuffer(w.readframes(10 ** 6), "<i2").astype(int))) > 20000
+
+    def broken(*_a):
+        raise RuntimeError("no device")
+    fake.PlaySound = broken
+    assert alarm.start() is False  # falls back instead of crashing
+    alarm.stop()
+
+
 def test_timers_keep_time_and_ring_once(root):
     at = [1000.0]
-    board = timers.TimerBoard(root, now=lambda: at[0])
+    board = timers.TimerBoard(root, now=lambda: at[0], alarm=Quiet())
     root.title("App")
     a, b = board.add("Reflux", 60), board.add("", 30)
     assert b.name == "Timer 2" and board.next_up() is b
@@ -501,3 +706,56 @@ def test_timers_outlive_the_panel_and_quitting_asks_first(root, monkeypatch):
     app.save_selected()
     assert saved == [app.c2d]  # no graph yet, so the drawing as before
     monkeypatch.undo()
+
+
+# ---------- layout ----------
+def test_no_button_or_list_is_cut_off(root, lab):
+    """Every button keeps its full width inside the panel, even in a narrow window."""
+    from tkinter import ttk
+
+    def check(widget, edge, where):
+        for child in widget.winfo_children():
+            if child.winfo_ismapped():
+                right = child.winfo_rootx() + child.winfo_width()
+                if isinstance(child, (ttk.Button, ttk.Radiobutton, ttk.Checkbutton, ttk.Combobox)):
+                    assert child.winfo_width() >= child.winfo_reqwidth() and right <= edge, (where, child)
+                    width = child.cget("width")
+                    if isinstance(child, ttk.Combobox):
+                        assert width > max(len(str(v)) for v in child["values"])
+                    else:  # a fixed width is a guess about the font; only a minimum is allowed
+                        assert str(width) == "" or int(str(width)) <= 0, (where, child.cget("text"))
+                check(child, min(edge, right), where)
+
+    for width in (410, 700):
+        root.geometry(f"{width}x700")
+        for group in lab.catalog:
+            lab.tabs[group].invoke()
+            for name in lab.catalog[group]:
+                lab.choice.set(name)
+                lab.show_calculator()
+                root.update()
+                check(lab, lab.winfo_rootx() + width, name)
+        for name in lab.VIEWS:
+            lab.show_view(name)
+            if name == "graphs":
+                lab.views[name].use(ti.DataSet("x", [ti.Series("Sample one", [1, 2], [1, 2]), ti.Series("b", [1, 2], [2, 3])], 0))
+                root.update()
+                assert lab.views[name].plot.winfo_height() >= 230  # the graph is never squeezed away
+            if name == "timer" and not lab.board.timers:
+                lab.board.add("Column", 60)
+            root.update()
+            check(lab, lab.winfo_rootx() + width, name)
+    for timer in list(lab.board.timers):
+        lab.board.remove(timer)
+
+
+def test_the_example_file_goes_all_the_way_through(root, lab):
+    lab.show_view("graphs")
+    view = lab.views["graphs"]
+    importer = view.bring(panel.example_file)
+    assert importer.region.first == 7 and importer.region.last == 182 and importer.dataset().skipped == 3
+    importer.finish()
+    view.peaks.set(True)
+    view.redraw()
+    text = view.info.get("1.0", "end")
+    assert "2 peaks" in text and "x = 450, y = 0.92" in text and "x = 560, y = 0.37" in text

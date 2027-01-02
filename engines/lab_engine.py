@@ -829,3 +829,112 @@ def area_under(x, y, low: float, high: float, baseline: bool = True) -> float:
     ys = np.concatenate([ends[:1], y[inside], ends[1:]])
     total = float(((ys[1:] + ys[:-1]) / 2 * np.diff(xs)).sum())
     return total - float(ends.sum()) / 2 * (high - low) if baseline else total
+
+
+@dataclass(frozen=True)
+class Integral:
+    low: float
+    high: float
+    area: float
+    base: tuple[float, float]  # height of the baseline at each limit
+
+
+def integrate(x, y, low: float, high: float, baseline: str = "line") -> Integral:
+    """Trapezium area between two limits. baseline: "line" joins the curve at the limits, "zero" is y = 0.
+
+    Limits outside the data are moved to its ends. Area below the baseline counts as negative.
+    """
+    area = area_under(x, y, low, high, baseline == "line")
+    x, y = _clean(x, y, 2)
+    order = np.argsort(x, kind="stable")
+    x, y = x[order], y[order]
+    low, high = max(min(low, high), float(x[0])), min(max(low, high), float(x[-1]))
+    ends = tuple(map(float, np.interp([low, high], x, y))) if baseline == "line" else (0.0, 0.0)
+    return Integral(low, high, area, ends)
+
+
+def peak_limits(x, y, least: float = 0.05) -> list[tuple[float, float]]:
+    """Where to start and stop each peak: the lowest point towards its neighbour, or where the tail runs out."""
+    x, y = _clean(x, y, 3)
+    order = np.argsort(x, kind="stable")
+    x, y = x[order], y[order]
+    peaks = find_peaks(x, y, least)
+    tops = [int(np.flatnonzero(x == p.x)[np.argmax(y[x == p.x])]) for p in peaks]
+    found = []
+    for n, (peak, top) in enumerate(zip(peaks, tops)):
+        first = tops[n - 1] if n else 0
+        last = tops[n + 1] if n + 1 < len(tops) else len(x) - 1
+        before, after = y[first:top + 1], y[top:last + 1]
+        # nearest point to the peak that is as good as the lowest, so a long flat tail isn't swept in
+        near = 0.002 * peak.prominence
+        found.append([first + int(np.flatnonzero(before <= before.min() + near)[-1]),
+                      top + int(np.flatnonzero(after <= after.min() + near)[0])])
+    for n in range(len(found) - 1):
+        if found[n + 1][0] - found[n][1] < 0.1 * (tops[n + 1] - tops[n]):  # touching peaks share the valley
+            found[n][1] = found[n + 1][0] = tops[n] + int(np.argmin(y[tops[n]:tops[n + 1] + 1]))
+    return [(float(x[a]), float(x[b])) for a, b in found if a < b]
+
+
+@dataclass(frozen=True)
+class Slope:
+    low: float
+    high: float  # the same as low for the slope at one point
+    y_low: float
+    y_high: float
+    slope: float
+
+
+def _one_y_each(x, y, least: int):
+    """Sorted by x, with points that share an x averaged."""
+    x, y = _clean(x, y, least)
+    x, where = np.unique(x, return_inverse=True)
+    if len(x) < least:
+        raise ValueError(f"This needs at least {least} different x values.")
+    return x, np.bincount(where, y) / np.bincount(where)
+
+
+def _inside(x, *values):
+    for value in values:
+        if not x[0] <= value <= x[-1]:
+            raise ValueError(f"{value:.6g} is outside the data, which runs from {x[0]:.6g} to {x[-1]:.6g}.")
+
+
+def slope_at(x, y, at: float, points: int = 5) -> Slope:
+    """dy/dx at one x, from a parabola fitted through the nearest `points` points.
+
+    Three points follow every wiggle; more points smooth out noise but flatten sharp bends.
+    """
+    x, y = _one_y_each(x, y, 3)
+    _inside(x, at)
+    points = min(max(3, points), len(x))
+    near = np.sort(np.argsort(np.abs(x - at), kind="stable")[:points])
+    dx = x[near] - at
+    size = float(np.abs(dx).max())
+    middle = float(y[near].mean())  # taken off first, so a large offset costs no accuracy
+    c = np.polyfit(dx / size, y[near] - middle, 2)
+    here = float(np.interp(at, x, y))
+    return Slope(float(at), float(at), here, here, float(c[1]) / size)
+
+
+def slope_between(x, y, a: float, b: float) -> Slope:
+    """Rise over run between two x values on the curve."""
+    x, y = _one_y_each(x, y, 2)
+    a, b = min(a, b), max(a, b)
+    _inside(x, a, b)
+    if a == b:
+        raise ValueError("Those are the same point. Pick two different x values.")
+    ya, yb = map(float, np.interp([a, b], x, y))
+    return Slope(float(a), float(b), ya, yb, (yb - ya) / (b - a))
+
+
+def doubles_back(x) -> bool:
+    """True for a scan that goes out and returns over the same x, such as a cyclic voltammogram."""
+    x = np.asarray(x, float)
+    x = x[np.isfinite(x)]
+    if len(x) < 10 or x.max() == x.min():
+        return False
+    steps = np.diff(x)
+    steps = steps[steps != 0]
+    turns = int((np.sign(steps[1:]) != np.sign(steps[:-1])).sum())
+    back = min(steps[steps > 0].sum(), -steps[steps < 0].sum())
+    return 0 < turns <= len(x) / 5 and back > 0.2 * (x.max() - x.min())

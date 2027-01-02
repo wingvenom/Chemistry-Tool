@@ -3,6 +3,7 @@
 Calculators that also suit the bench are taken from the calculator panel's own catalogue, so the two
 never drift apart. Maths lives in engines/lab_engine.py, files in engines/table_import.py.
 """
+import math
 import threading
 import tkinter as tk
 import urllib.parse
@@ -10,14 +11,17 @@ import webbrowser
 from pathlib import Path
 from tkinter import filedialog, ttk
 
+import numpy as np
+
 from engines import calc_engine as ce
 from engines import lab_engine as lab
 from engines import safety
 from engines import table_import as ti
 from ui.panels.chem_calculators import BAD, BAD_BG, BG, CALCULATORS, CONC, OK, VOL, ChemCalculatorsPanel, F, Form, g
-from ui.panels.widgets import Debounce, Segmented
-from ui.theme import (CARD, EDGE, ERROR, INK, LINK, MUTED, NOTE, PURPLE, SUCCESS, UI_FONT, WARN, WHITE, apply_theme,
-                      canvas_image, font)
+from ui.panels.widgets import Debounce
+from ui.theme import (CARD, EDGE, ERROR, HOVER, INK, LINK, MUTED, NOTE, PURPLE, SUCCESS, UI_FONT, WARN, WHITE, canvas_image,
+                      font)
+from ui.widgets.flow import Choices, Flow, Page, fit
 from ui.widgets.importer import Importer
 from ui.widgets.plot import COLOURS, Plot
 from ui.widgets.timers import TimerBoard, TimerView
@@ -123,7 +127,7 @@ CATALOG = {
         "Error propagation": [Form("Propagation", "u² = Σ (∂f ÷ ∂x × u(x))²", [F("value", "Value"), F("u", "Uncertainty")],
                                    lambda v: lab.plus_minus(v["value"], v["u"]), {"value": "2.5", "u": "0.1"})],
         "Significant figures": [
-            Form("Arithmetic", "adding keeps decimal places, multiplying keeps figures",
+            Form("Arithmetic", "round once, at the end",
                  [F("expression", "Calculation (2! is exact)", "text")], sig_figs, {"expression": "(25.68 - 24.1) / 3.000"}),
             Form("Count and round", "leading zeros never count",
                  [F("number", "Number", "text"), F("figures", "Round to (optional)", optional=True)], count_figures,
@@ -170,6 +174,20 @@ CATALOG = {
             Form("Known value", "t = (mean − known) ÷ standard error", [DATA, F("known", "Known value"), LEVEL],
                  t_test(lambda v: lab.t_test_known(lab.numbers(v["data"]), v["known"])), {"data": SPREAD, "known": "12"})],
     },
+}
+
+
+# what the less familiar ones are for, shown under the equation
+MEANING = {
+    "Significant figures": "Adding and subtracting keep the fewest decimal places. Multiplying and dividing keep the fewest "
+                           "significant figures.",
+    "Atom economy": "How much of what you put in ends up in the product, going by the balanced equation alone. 100 % means no "
+                    "by-products. It ignores yield and solvent.",
+    "E-factor": "Grams of waste for each gram of product you really got. 0 is perfect. Count everything used, solvents too "
+                "(water is often left out).",
+    "Outliers": "Tests whether one odd value is far enough from the rest to leave out. Use either test once, not over and over.",
+    "t-test": "Tests whether a difference is bigger than the scatter would explain. A small p means it probably isn't chance.",
+    "Concentrated reagent": "For bottles labelled in % by mass, such as 37 % HCl.",
 }
 
 
@@ -230,111 +248,100 @@ def read_only(text, content):
     text.config(state=tk.DISABLED)
 
 
-class Page(tk.Frame):
-    """A view that scrolls. Put widgets in .body."""
-
-    def __init__(self, parent):
-        super().__init__(parent, bg=BG)
-        apply_theme(self)
-        view = tk.Canvas(self, bg=BG, highlightthickness=0, width=50, height=50)
-        bar = ttk.Scrollbar(self, orient=tk.VERTICAL, command=view.yview)
-        view.config(yscrollcommand=bar.set)
-        bar.pack(side=tk.RIGHT, fill=tk.Y)
-        view.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        self.body = tk.Frame(view, bg=BG, padx=14, pady=8)
-        self.body.columnconfigure(0, weight=1)
-        window = view.create_window(0, 0, window=self.body, anchor="nw")
-        view.bind("<Configure>", lambda e: view.itemconfig(window, width=e.width))
-        self.body.bind("<Configure>", lambda _e: view.config(scrollregion=view.bbox("all")))
-
-        def wheel(e):
-            if self.body.winfo_height() > view.winfo_height():
-                view.yview_scroll(-1 if e.num == 4 or e.delta > 0 else 1, "units")
-
-        for event in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
-            self.bind("<Enter>", lambda _e, s=event: self.bind_all(s, wheel), add="+")
-        # hand the wheel back to the panel, so the calculators still scroll afterwards
-        self.bind("<Leave>", lambda _e: self.master.event_generate("<Enter>"), add="+")
-
-
 # ---------- cards shown in place of the plain boxes ----------
+class UnitGrid(tk.Frame):
+    """One box for every unit. Type in any of them and the others follow."""
+
+    def __init__(self, parent, columns, convert, say):
+        """columns: lists of units shown side by side. convert(unit, value) gives {unit: value}."""
+        super().__init__(parent, bg=CARD, highlightthickness=1, highlightbackground=EDGE, padx=12, pady=10)
+        self.convert, self.say, self.boxes, self.source = convert, say, {}, None
+        for n, units in enumerate(columns):
+            self.columnconfigure(2 * n, weight=1, uniform="side")
+            for row, unit in enumerate(units):
+                box = entry(self, 8)
+                box.config(justify=tk.RIGHT)
+                box.grid(row=row, column=2 * n, sticky="ew", pady=2)
+                box.bind("<KeyRelease>", lambda _e, u=unit: self.changed(u))
+                box.bind("<FocusIn>", lambda _e, b=box: b.after_idle(lambda: b.winfo_exists() and b.select_range(0, tk.END)))
+                label(self, unit, INK, 10).grid(row=row, column=2 * n + 1, sticky="w", padx=(6, 12))
+                self.boxes[unit] = box
+
+    def set(self, unit, text):
+        self.boxes[unit].delete(0, tk.END)
+        self.boxes[unit].insert(0, text)
+        self.changed(unit, force=True)
+
+    def changed(self, unit, force=False):
+        """Work out the others from this one. Moving about with the arrow keys changes nothing."""
+        text = self.boxes[unit].get()
+        if not force and (unit, text) == self.source:
+            return
+        self.source = (unit, text)
+        found, problem = {}, ""
+        try:
+            if text.strip():
+                found = self.convert(unit, number(self.boxes[unit], "That"))
+        except ValueError as exc:
+            problem = str(exc)
+        for name, box in self.boxes.items():
+            box.config(bg=HOVER if name == unit and not problem else BAD_BG if name == unit else WHITE,
+                       highlightbackground=BAD if name == unit and problem else OK)
+            if name != unit:
+                box.delete(0, tk.END)
+                box.insert(0, f"{found[name]:.8g}" if name in found else "")
+        self.say(problem)
+
+    def again(self):
+        if self.source:
+            self.changed(self.source[0], force=True)
+
+
 class UnitCard(tk.Frame):
     def __init__(self, parent, panel):
         super().__init__(parent, bg=BG)
         self.columnconfigure(0, weight=1)
-        self.quantity = Segmented(self, list(lab.UNITS), self.new_quantity, columns=5)
-        self.quantity.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 8))
-        self.value = entry(self, 14, "1")
-        self.value.grid(row=1, column=0, sticky="ew")
-        self.unit = ttk.Combobox(self, state="readonly", width=10)
-        self.unit.grid(row=1, column=1, padx=(6, 0), sticky="ns")
-        self.unit.bind("<<ComboboxSelected>>", lambda _e: self.show())
-        self.value.bind("<KeyRelease>", lambda _e: self.show())
-        self.message = label(self, fg=ERROR, size=10)
-        self.message.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(4, 0))
-        self.results = tk.Frame(self, bg=CARD, highlightthickness=1, highlightbackground=EDGE, padx=12, pady=8)
-        self.results.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(4, 0))
-        self.results.columnconfigure(0, weight=1)
+        self.quantity = Choices(self, list(lab.UNITS), self.new_quantity)
+        self.quantity.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        self.message = wrap(label(self, size=10))
+        self.message.grid(row=1, column=0, sticky="ew", pady=(0, 4))
+        self.grid_box = None
         self.new_quantity()
 
     def new_quantity(self):
-        units = list(lab.UNITS[self.quantity.get()])
-        self.unit.config(values=units)
-        self.unit.current(0)
-        for child in self.results.winfo_children():
-            child.destroy()
-        self.shown = {}
-        for row, unit in enumerate(units):
-            self.shown[unit] = label(self.results, fg=INK, size=11)
-            self.shown[unit].grid(row=row, column=0, sticky="e", pady=1)
-            label(self.results, unit, size=10, width=9).grid(row=row, column=1, sticky="w", padx=(10, 0))
-        self.show()
+        quantity = self.quantity.get()
+        if self.grid_box:
+            self.grid_box.destroy()
+        units = list(lab.UNITS[quantity])
+        half = (len(units) + 1) // 2
+        self.grid_box = UnitGrid(self, [units[:half], units[half:]], lambda unit, value: lab.convert(quantity, value, unit), self.say)
+        self.grid_box.grid(row=2, column=0, sticky="ew")
+        self.grid_box.set(units[0], "25" if quantity == "Temperature" else "1")
 
-    def show(self):
-        try:
-            found = lab.convert(self.quantity.get(), number(self.value, "The value"), self.unit.get())
-            self.message.config(text="")
-        except ValueError as exc:
-            self.message.config(text=str(exc) if self.value.get().strip() else "")
-            found = {}
-        for unit, shown in self.shown.items():
-            shown.config(text=f"{found[unit]:.8g}" if unit in found else "")
+    def say(self, problem):
+        self.message.config(text=problem or "Type in any box and the rest follow.", fg=ERROR if problem else MUTED)
 
 
 class ConcentrationCard(tk.Frame):
     def __init__(self, parent, panel):
         super().__init__(parent, bg=BG)
         self.panel = panel
-        self.columnconfigure(1, weight=1)
-        label(self, "Concentration", INK, 10).grid(row=0, column=0, sticky="w")
-        self.value = entry(self, 12, "1")
-        self.value.grid(row=0, column=1, sticky="ew", padx=8, pady=2)
-        self.unit = ttk.Combobox(self, values=[*lab.MOLAR, *lab.BY_MASS], state="readonly", width=12)
-        self.unit.current(0)
-        self.unit.grid(row=0, column=2, sticky="ew")
-        label(self, "Molar mass or formula", INK, 10).grid(row=1, column=0, sticky="w")
+        self.columnconfigure(0, weight=1)
+        label(self, "Molar mass or formula", INK, 10).grid(row=0, column=0, columnspan=2, sticky="w")
         self.mass = entry(self, 12, "NaCl")
-        self.mass.grid(row=1, column=1, sticky="ew", padx=8, pady=2)
+        self.mass.grid(row=1, column=0, sticky="ew", padx=(0, 6))
         self.draw = ttk.Button(self, text="Use my drawing", command=self.from_drawing, takefocus=False)
         if panel.source is not None:
-            self.draw.grid(row=1, column=2, sticky="ew")
+            self.draw.grid(row=1, column=1, sticky="ew")
         self.message = wrap(label(self, size=10))
-        self.message.grid(row=2, column=0, columnspan=3, sticky="ew", pady=4)
-        self.results = tk.Frame(self, bg=CARD, highlightthickness=1, highlightbackground=EDGE, padx=12, pady=8)
-        self.results.grid(row=3, column=0, columnspan=3, sticky="ew")
-        self.results.columnconfigure((0, 2), weight=1, uniform="side")
-        self.shown = {}
-        for column, units in ((0, lab.MOLAR), (2, lab.BY_MASS)):
-            for row, unit in enumerate(units):
-                self.shown[unit] = label(self.results, fg=INK, size=11)
-                self.shown[unit].grid(row=row, column=column, sticky="e", pady=1)
-                label(self.results, unit, size=10).grid(row=row, column=column + 1, sticky="w", padx=(8, 0))
-        wrap(label(self, "ppm and ppb are mg/L and µg/L, which holds for dilute solutions in water.")).grid(
-            row=4, column=0, columnspan=3, sticky="ew", pady=(6, 0))
-        for box in (self.value, self.mass):
-            box.bind("<KeyRelease>", lambda _e: self.show())
-        self.unit.bind("<<ComboboxSelected>>", lambda _e: self.show())
-        self.show()
+        self.message.grid(row=2, column=0, columnspan=2, sticky="ew", pady=4)
+        self.grid_box = UnitGrid(self, [list(lab.MOLAR), list(lab.BY_MASS)], self.convert, self.say)
+        self.grid_box.grid(row=3, column=0, columnspan=2, sticky="ew")
+        wrap(label(self, "Type in any box and the rest follow. ppm and ppb are mg/L and µg/L, which holds for dilute solutions "
+                         "in water.")).grid(row=4, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        self.mass.bind("<KeyRelease>", lambda _e: self.show())
+        self.known = None
+        self.grid_box.set("M", "1")
 
     def from_drawing(self):
         smiles = self.panel.drawn()
@@ -345,18 +352,24 @@ class ConcentrationCard(tk.Frame):
         self.mass.insert(0, f"{ce.molar_mass(smiles=smiles):.3f}")
         self.show()
 
-    def show(self):
-        found, text, colour = {}, "", MUTED
+    def convert(self, unit, value):
+        """Without a readable molar mass, units of the same kind still convert."""
         try:
-            value = number(self.value, "The concentration")
-            mass = lab.molar_mass_of(self.mass.get()) if self.mass.get().strip() else None
-            found = lab.convert_concentration(value, self.unit.get(), mass)
-            text = f"Molar mass {mass:.3f} g/mol" if mass else "Give a molar mass to go between molar and mass units."
-        except Exception as exc:  # half-typed formulas included
-            text, colour = str(exc) or "Check the formula.", ERROR if self.value.get().strip() else MUTED
-        self.message.config(text=text, fg=colour)
-        for unit, shown in self.shown.items():
-            shown.config(text=f"{found[unit]:.6g}" if unit in found else "–")
+            self.known = lab.molar_mass_of(self.mass.get()) if self.mass.get().strip() else None
+        except Exception:  # half-typed formulas included
+            self.known = None
+        return lab.convert_concentration(value, unit, self.known)
+
+    def say(self, problem):
+        if problem:
+            self.message.config(text=problem, fg=ERROR)
+        elif self.known:
+            self.message.config(text=f"Molar mass {self.known:.3f} g/mol", fg=MUTED)
+        else:
+            self.message.config(text="Give a molar mass or formula to go between the two columns.", fg=MUTED)
+
+    def show(self):
+        self.grid_box.again()
 
 
 class UncertaintyCard(tk.Frame):
@@ -446,9 +459,7 @@ class ReagentCard(tk.Frame):
                          "volume needs the density.")).grid(row=0, column=0, sticky="ew")
         self.form = tk.Frame(self, bg=BG)
         self.form.grid(row=1, column=0, sticky="ew", pady=6)
-        self.form.columnconfigure((0, 1), weight=1)
-        for column, text in enumerate(("Reagent", "Formula or M", "Coeff.", "Amount", "", "g/mL")):
-            label(self.form, text).grid(row=0, column=column, sticky="w", padx=(0, 4))
+        self.form.columnconfigure(0, weight=1)
         self.rows, self.count = [], 0
         for values in self.START:
             self.add(values)
@@ -460,10 +471,11 @@ class ReagentCard(tk.Frame):
         self.out.grid(row=3, column=0, sticky="ew", pady=8)
         product = tk.Frame(self, bg=BG)
         product.grid(row=4, column=0, sticky="ew")
-        product.columnconfigure(0, weight=1)
-        for column, text in enumerate(("Product: formula or M", "Coeff.", "Obtained, mg (optional)")):
+        product.columnconfigure((0, 2), weight=2, uniform="part")
+        product.columnconfigure(1, weight=1, uniform="part")
+        for column, text in enumerate(("Product formula", "Coefficient", "Obtained, mg")):
             label(product, text).grid(row=0, column=column, sticky="w", padx=(0, 4))
-        self.product, self.coefficient, self.actual = entry(product, 14, "C9H8O4"), entry(product, 5, "1"), entry(product, 12)
+        self.product, self.coefficient, self.actual = entry(product, 6, "C9H8O4"), entry(product, 4, "1"), entry(product, 6)
         for column, box in enumerate((self.product, self.coefficient, self.actual)):
             box.grid(row=1, column=column, sticky="ew", padx=(0, 4))
             box.bind("<KeyRelease>", self.live)
@@ -475,27 +487,36 @@ class ReagentCard(tk.Frame):
     def add(self, values=("", "", "1", "1", "equiv", "")):
         self.count += 1
         at = self.count
-        boxes = [entry(self.form, w, t) for w, t in zip((9, 9, 3, 6), values)]
-        unit = ttk.Combobox(self.form, values=self.UNITS, state="readonly", width=5)
+        card = tk.Frame(self.form, bg=CARD, highlightthickness=1, highlightbackground=EDGE, padx=10, pady=6)
+        card.grid(row=at, column=0, sticky="ew", pady=3)
+        # two lines for each reagent, so nothing is squeezed in a narrow panel
+        first, second = tk.Frame(card, bg=CARD), tk.Frame(card, bg=CARD)
+        first.pack(fill=tk.X)
+        second.pack(fill=tk.X, pady=(4, 0))
+        first.columnconfigure((0, 1), weight=1, uniform="half")
+        second.columnconfigure((0, 2, 3), weight=1, uniform="part")
+        places = ((first, 0, "Reagent"), (first, 1, "Formula or molar mass"), (second, 2, "Coeff."), (second, 0, "Amount"))
+        boxes = [entry(parent, 6, text) for (parent, _c, _t), text in zip(places, values)]
+        unit = fit(ttk.Combobox(second, values=self.UNITS, state="readonly"))
         unit.set(values[4])
-        unit.bind("<<ComboboxSelected>>", self.live)
-        density = entry(self.form, 5, values[5])
-        for column, box in enumerate((*boxes, unit, density)):
-            box.grid(row=at, column=column, sticky="ew", padx=(0, 4), pady=1)
+        unit.bind("<<ComboboxSelected>>", lambda _e: (unit.selection_clear(), self.live()))
+        density = entry(second, 6, values[5])
+        for box, (parent, column, text) in zip((*boxes, unit, density), (*places, (second, 1, "Unit"), (second, 3, "g/mL"))):
+            label(parent, text).grid(row=0, column=column, sticky="w")
+            box.grid(row=1, column=column, sticky="nsew", padx=(0, 6))
             if box is not unit:
                 box.bind("<KeyRelease>", self.live)
-        remove = ttk.Button(self.form, text="✕", width=2, style="Small.TButton", takefocus=False)
-        remove.grid(row=at, column=6)
-        row = (*boxes, unit, density, remove)
-        remove.config(command=lambda: self.drop(row))
+        remove = ttk.Button(first, text="✕", width=-2, style="Small.TButton", takefocus=False)
+        remove.grid(row=1, column=2, sticky="ns")
+        row = (*boxes, unit, density, card)
+        remove.config(command=lambda: self.drop(row))  # the card, last in the row, takes the boxes with it
         self.rows.append(row)
         self.live()
 
     def drop(self, row):
         if len(self.rows) > 1:
             self.rows.remove(row)
-            for widget in row:
-                widget.destroy()
+            row[-1].destroy()
             self.show()
 
     def show(self):
@@ -558,6 +579,23 @@ def import_file(panel, path, done, retry=True):
         raise ValueError(f"{exc} You can also save the sheet as a CSV file and open that.") from None
 
 
+EXAMPLE = Path("example_uv_vis.csv")
+
+
+def example_text_file():
+    """A made-up UV-Vis export with everything that makes real ones awkward."""
+    lines = ["Instrument:,Example UV-Vis", 'Operator,"Student, A"', "Date,2026-11-03", "Scan speed (nm/min),200", "",
+             "Wavelength,Sample 1,Sample 2", "(nm),Abs,Abs"]
+    for w in range(350, 701, 2):
+        a = 0.9 * math.exp(-((w - 450) / 25) ** 2) + 0.35 * math.exp(-((w - 560) / 30) ** 2) + 0.02
+        lines.append(f"{w},{a:.4f},{'OVER' if w in (448, 450, 452) else f'{1.5 * a:.4f}'}")
+    return "\n".join([*lines, "", "Peaks found,2", "Peak 1,450,0.92", ""])
+
+
+def example_file(panel, done):
+    return Importer(panel.winfo_toplevel(), lambda _s, d, m: ti.read_text(example_text_file(), d, m), EXAMPLE.name, done)
+
+
 def paste_table(panel, done):
     try:
         text = panel.clipboard_get()
@@ -568,49 +606,368 @@ def paste_table(panel, done):
     return Importer(panel.winfo_toplevel(), lambda _s, d, m: ti.read_text(text, d, m), "Pasted data", done)
 
 
-class GraphView(tk.Frame):
+class GraphView(Page):
+    LEAST = 240  # the graph is never squeezed below this; the page scrolls instead
+    TOOLS = {"Zoom": "zoom", "Integrate": "integrate", "Slope at a point": "point", "Slope between points": "between"}
+
     def __init__(self, parent, panel):
-        super().__init__(parent, bg=BG, padx=14, pady=8)
-        apply_theme(self)
+        super().__init__(parent)
+        body = self.body
         self.panel, self.data = panel, None
         self.log_x, self.log_y = tk.BooleanVar(self), tk.BooleanVar(self)
-        self.peaks, self.area = tk.BooleanVar(self), tk.BooleanVar(self)
-        top = tk.Frame(self, bg=BG)
+        self.peaks = tk.BooleanVar(self)
+        self.regions = {}  # series number: [(low, high)], in the order they are numbered
+        self.slopes = {}  # series number: [(x, None)] for one point, [(x, x)] for two
+        self.first = None  # the first of two points, until the second is clicked
+        self.found_slopes = {}  # worked out already
+        top = Flow(body, gap=6)
         top.pack(fill=tk.X)
-        ttk.Button(top, text="Open file…", width=10, style="Primary.TButton", command=lambda: self.bring(open_file),
-                   takefocus=False).pack(side=tk.LEFT)
-        ttk.Button(top, text="Paste", width=5, command=lambda: self.bring(paste_table), takefocus=False).pack(side=tk.LEFT, padx=6)
-        ttk.Button(top, text="Save picture", width=12, command=self.export, takefocus=False).pack(side=tk.RIGHT)
-        looks = tk.Frame(self, bg=BG)
-        looks.pack(fill=tk.X, pady=(8, 0))
-        looks.columnconfigure((0, 1, 2), weight=1, uniform="look")
-        self.series = self.box(looks, 0, "Series", [])
-        self.style = self.box(looks, 1, "Show as", ["Points", "Line", "Both"])
-        self.fit = self.box(looks, 2, "Fit", ["None", *lab.FITS])
-        checks = tk.Frame(self, bg=CARD, padx=6, pady=2)
-        checks.pack(fill=tk.X, pady=6)
-        for text, var in (("Log x", self.log_x), ("Log y", self.log_y), ("Peaks", self.peaks), ("Area", self.area)):
-            ttk.Checkbutton(checks, text=text, variable=var, command=self.redraw, takefocus=False).pack(side=tk.LEFT, padx=(0, 10))
-        label(checks, "Drag to zoom, double-click to reset").pack(side=tk.RIGHT)
-        self.info = tk.Text(self, height=6, width=20, wrap=tk.WORD, font=UI_FONT, bg=CARD, fg=INK, relief=tk.FLAT, padx=12,
+        ttk.Button(top, text="Open file…", style="Primary.TButton", command=lambda: self.bring(open_file), takefocus=False)
+        ttk.Button(top, text="Paste", command=lambda: self.bring(paste_table), takefocus=False)
+        ttk.Button(top, text="Try an example", command=lambda: self.bring(example_file), takefocus=False)
+        ttk.Button(top, text="Save picture", command=self.export, takefocus=False)
+        top.arrange()
+        self.looks = tk.Frame(body, bg=BG)  # shown once there is something to change
+        self.looks.columnconfigure(1, weight=1)
+        self.series_words = label(self.looks, "Series")
+        self.series = Choices(self.looks, command=self.change_series)
+        self.style = Choices(self.looks, ["Points", "Line", "Both"], self.redraw)
+        self.fit = Choices(self.looks, ["None", *lab.FITS], self.redraw)
+        for row, (words, box) in enumerate(((self.series_words, self.series), (label(self.looks, "Show as"), self.style),
+                                            (label(self.looks, "Fit"), self.fit))):
+            words.grid(row=row, column=0, sticky="nw", padx=(0, 8), pady=(5, 0))
+            box.grid(row=row, column=1, sticky="ew", pady=1)
+        checks = Flow(self.looks, CARD, gap=8)
+        checks.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+        for text, var in (("Log x", self.log_x), ("Log y", self.log_y), ("Label peaks", self.peaks)):
+            ttk.Checkbutton(checks, text=text, variable=var, command=self.redraw, takefocus=False)
+        checks.arrange()
+        self.tool = Choices(self.looks, list(self.TOOLS), self.change_tool)
+        label(self.looks, "Mouse").grid(row=4, column=0, sticky="nw", padx=(0, 8), pady=(9, 0))
+        self.tool.grid(row=4, column=1, sticky="ew", pady=(5, 1))
+        self.build_integration()
+        self.build_slopes()
+        self.info = tk.Text(body, height=6, width=20, wrap=tk.WORD, font=UI_FONT, bg=CARD, fg=INK, relief=tk.FLAT, padx=12,
                             pady=8, highlightthickness=1, highlightbackground=EDGE, highlightcolor=EDGE)
-        self.info.pack(side=tk.BOTTOM, fill=tk.X, pady=(6, 0))
         self.info.bind("<Button-1>", lambda _e: self.info.focus_set())  # so text can be copied
-        self.plot = Plot(self, 200, on_view=lambda: self.after_idle(self.analyse) if self.data else None)
+        self.plot = Plot(body, self.LEAST, on_view=lambda: self.after_idle(self.analyse) if self.data else None)
         self.plot.empty_text = ("Open a CSV, text or Excel file, or copy cells from a spreadsheet and press Paste.\n\n"
                                 "You choose where the numbers start, so files with extra lines on top are fine.")
-        self.plot.pack(fill=tk.BOTH, expand=True)
+        self.plot.on_select, self.plot.on_limit, self.plot.on_point = self.dragged, self.move_limit, self.clicked
+        self.plot.pack(fill=tk.X, pady=(8, 0))
+        self.info.pack(fill=tk.X, pady=(6, 0))
+        for widget in (self.view, self.looks, top, self.integration, self.slope_box):
+            widget.bind("<Configure>", self.size_plot, add="+")
         self.say("No data yet.")
 
-    def box(self, parent, column, text, values):
-        space = (0, 6) if column < 2 else 0
-        label(parent, text).grid(row=0, column=column, sticky="w")
-        box = ttk.Combobox(parent, values=values, state="readonly", width=6)
-        if values:
-            box.current(0)
-        box.grid(row=1, column=column, sticky="ew", padx=space)
-        box.bind("<<ComboboxSelected>>", lambda _e: (box.selection_clear(), self.redraw()))
-        return box
+    # ---------- integration ----------
+    def build_integration(self):
+        box = self.integration = tk.Frame(self.body, bg=CARD, highlightthickness=1, highlightbackground=EDGE, padx=10, pady=8)
+        box.columnconfigure(1, weight=1)
+        wrap(label(box, "Drag across a peak to measure its area. Drag a purple handle to move a limit.")).grid(
+            row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
+        label(box, "Baseline").grid(row=1, column=0, sticky="nw", padx=(0, 8), pady=(5, 0))
+        self.baseline = Choices(box, ["Straight line", "Down to zero"], self.redraw, bg=CARD)
+        self.baseline.grid(row=1, column=1, sticky="ew")
+        typed = Flow(box, CARD, gap=6)
+        typed.grid(row=2, column=0, columnspan=2, sticky="ew", pady=6)
+        label(typed, "From", pady=5)
+        self.low = entry(typed, 8)
+        label(typed, "to", pady=5)
+        self.high = entry(typed, 8)
+        ttk.Button(typed, text="Add", style="Small.TButton", command=self.add_typed, takefocus=False)
+        typed.arrange()
+        for limit in (self.low, self.high):
+            limit.bind("<Return>", lambda _e: self.add_typed())
+        actions = Flow(box, CARD, gap=6)
+        actions.grid(row=3, column=0, columnspan=2, sticky="ew")
+        for text, command in (("Integrate every peak", self.add_peaks), ("Everything in view", self.add_view),
+                              ("Remove selected", self.remove_region), ("Clear", self.clear_regions), ("Copy table", self.copy_areas)):
+            ttk.Button(actions, text=text, style="Small.TButton", command=command, takefocus=False)
+        actions.arrange()
+        self.areas = table(box, [("No.", 40), ("From", 70), ("To", 70), ("Area", 84), ("% of total", 70)], 1)
+        self.areas.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        self.trouble = wrap(label(box, fg=ERROR))
+
+    def change_series(self):
+        self.first = None
+        self.complain()
+        self.redraw()
+
+    def change_tool(self):
+        tool = self.plot.tool = self.TOOLS[self.tool.get()]
+        self.first = None
+        self.complain()
+        for box, wanted in ((self.integration, tool == "integrate"), (self.slope_box, tool in ("point", "between"))):
+            box.pack(fill=tk.X, pady=(6, 0), after=self.plot) if wanted else box.pack_forget()
+        self.slope_hint.config(text="Click the curve to get the slope there. The line drawn is the tangent." if tool == "point" else
+                               "Drag from one point to another, or click two points.")
+        self.update_idletasks()
+        self.size_plot()
+        self.redraw()
+
+    def current_regions(self):
+        return self.regions.setdefault(self.series.current(), [])
+
+    def complain(self, text=""):
+        for trouble in (self.trouble, self.slope_trouble):
+            trouble.config(text=text)
+            trouble.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(4, 0)) if text else trouble.grid_remove()
+
+    def add_region(self, low, high):
+        """Keep the limits if there is data between them. Returns True if they were used."""
+        s = self.data.series[self.series.current()]
+        try:
+            found = lab.integrate(s.x, s.y, low, high)
+        except ValueError as exc:
+            self.complain(str(exc))
+            return False
+        self.complain()
+        self.current_regions().append((found.low, found.high))
+        self.redraw()
+        return True
+
+    def add_typed(self):
+        if not self.data:
+            return
+        try:
+            low, high = number(self.low, "The first limit"), number(self.high, "The second limit")
+        except ValueError as exc:
+            self.complain(str(exc))
+            return
+        if self.add_region(low, high):
+            for box in (self.low, self.high):
+                box.delete(0, tk.END)
+
+    def move_limit(self, index, side, value):
+        regions = self.current_regions()
+        limits = list(regions[index])
+        limits[side] = value
+        s = self.data.series[self.series.current()]
+        try:
+            found = lab.integrate(s.x, s.y, *limits)
+        except ValueError as exc:
+            self.complain(str(exc))
+            return
+        self.complain()
+        regions[index] = (found.low, found.high)
+        self.redraw()
+
+    def add_peaks(self):
+        """Replace the list with one region for each peak in view."""
+        xs, ys = self.in_view()
+        try:
+            found = lab.peak_limits(xs, ys)
+        except ValueError as exc:
+            self.complain(str(exc))
+            return
+        if not found:
+            self.complain("No peaks stand out by more than 5 % of the height.")
+            return
+        if len(found) > 40:
+            self.complain(f"Found {len(found)} peaks, which is probably noise. Zoom in on the part you want first.")
+            return
+        self.complain()
+        self.regions[self.series.current()] = found
+        self.redraw()
+
+    def add_view(self):
+        if self.data:
+            self.add_region(*self.plot.x_range())
+
+    def remove_region(self):
+        chosen = {self.areas.index(i) for i in self.areas.selection()}
+        if not chosen:
+            self.complain("Click a row in the table first.")
+            return
+        self.complain()
+        self.regions[self.series.current()] = [r for n, r in enumerate(self.current_regions()) if n not in chosen]
+        self.redraw()
+
+    def clear_regions(self):
+        self.complain()
+        self.current_regions().clear()
+        self.redraw()
+
+    def copy_areas(self, which=None):
+        which = which or self.areas
+        lines = ["\t".join(map(str, which["columns"]))]
+        lines += ["\t".join(map(str, which.item(i)["values"])) for i in which.get_children()]
+        self.clipboard_clear()
+        self.clipboard_append("\n".join(lines))
+
+    def measure_areas(self, index):
+        """Work out every region of this series, fill the table and give the graph what to shade."""
+        s = self.data.series[index]
+        way = "line" if self.baseline.get() == "Straight line" else "zero"
+        found = [lab.integrate(s.x, s.y, low, high, way) for low, high in self.regions.get(index, [])]
+        total = sum(r.area for r in found)
+        # shares only mean something when every area counts the same way
+        alike = total and (all(r.area >= 0 for r in found) or all(r.area <= 0 for r in found))
+        rows = [(n, f"{r.low:.6g}", f"{r.high:.6g}", f"{r.area:.6g}", f"{100 * r.area / total:.2f}" if alike else "–")
+                for n, r in enumerate(found, 1)]
+        if [tuple(map(str, self.areas.item(i)["values"])) for i in self.areas.get_children()] != [tuple(map(str, r)) for r in rows]:
+            fill_table(self.areas, rows)
+        self.plot.regions = [(r.low, r.high, *r.base, index) for r in found]
+        return found, total
+
+    # ---------- slopes ----------
+    def build_slopes(self):
+        box = self.slope_box = tk.Frame(self.body, bg=CARD, highlightthickness=1, highlightbackground=EDGE, padx=10, pady=8)
+        box.columnconfigure(1, weight=1)
+        self.slope_hint = wrap(label(box))
+        self.slope_hint.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
+        typed = Flow(box, CARD, gap=6)
+        typed.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 4))
+        label(typed, "Or type x", pady=5)
+        self.at = entry(typed, 8)
+        label(typed, "to (optional)", pady=5)
+        self.to = entry(typed, 8)
+        ttk.Button(typed, text="Add", style="Small.TButton", command=self.type_slope, takefocus=False)
+        typed.arrange()
+        for where in (self.at, self.to):
+            where.bind("<Return>", lambda _e: self.type_slope())
+        label(box, "Points used").grid(row=2, column=0, sticky="nw", padx=(0, 8), pady=(5, 0))
+        self.neighbours = Choices(box, ["3", "5", "9", "15"], self.redraw, bg=CARD)
+        self.neighbours.set("5")
+        self.neighbours.grid(row=2, column=1, sticky="ew")
+        actions = Flow(box, CARD, gap=6)
+        actions.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        for text, command in (("Remove selected", self.remove_slope), ("Clear", self.clear_slopes),
+                              ("Copy table", lambda: self.copy_areas(self.slope_table))):
+            ttk.Button(actions, text=text, style="Small.TButton", command=command, takefocus=False)
+        actions.arrange()
+        self.slope_table = table(box, [("No.", 36), ("x", 110), ("Δx", 62), ("Δy", 70), ("Slope", 80), ("Fit's slope", 80)], 1)
+        self.slope_table.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        self.slope_trouble = wrap(label(box, fg=ERROR))
+
+    def dragged(self, low, high):
+        if self.plot.tool == "integrate":
+            self.add_region(low, high)
+        else:
+            self.add_slope(self.nearest(low), self.nearest(high))
+
+    def clicked(self, x):
+        x = self.nearest(x)
+        if x is None:
+            return
+        if self.plot.tool == "point":
+            self.add_slope(x)
+        elif self.first is None:
+            self.first = x
+            self.complain()
+            self.redraw()
+        else:
+            first, self.first = self.first, None
+            self.add_slope(first, x)
+
+    def nearest(self, x):
+        """The x of the closest measured point, so a click lands on real data."""
+        near = self.plot.axis(np.array(float(x)), self.plot.log_x)
+        xs = np.asarray(self.data.series[self.series.current()].x, float)
+        away = np.abs(self.plot.axis(xs, self.plot.log_x) - near)
+        away[~np.isfinite(away)] = np.inf
+        return float(xs[int(np.argmin(away))]) if np.isfinite(away).any() else None
+
+    def slope(self, index, a, b):
+        key = index, a, b, self.neighbours.get() if b is None else ""
+        if key not in self.found_slopes:
+            s = self.data.series[index]
+            self.found_slopes[key] = (lab.slope_at(s.x, s.y, a, int(self.neighbours.get())) if b is None
+                                      else lab.slope_between(s.x, s.y, a, b))
+        return self.found_slopes[key]
+
+    def add_slope(self, a, b=None):
+        """Returns True if the slope could be measured."""
+        index = self.series.current()
+        try:
+            self.slope(index, a, b)
+        except ValueError as exc:
+            self.complain(str(exc))
+            self.redraw()
+            return False
+        self.complain()
+        known = self.slopes.setdefault(index, [])
+        if (a, b) not in known:
+            known.append((a, b))
+        self.redraw()
+        return True
+
+    def type_slope(self):
+        if not self.data:
+            return
+        try:
+            a = number(self.at, "x")
+            b = number(self.to, "The second x") if self.to.get().strip() else None
+        except ValueError as exc:
+            self.complain(str(exc))
+            return
+        if self.add_slope(a, b):
+            for box in (self.at, self.to):
+                box.delete(0, tk.END)
+
+    def remove_slope(self):
+        chosen = {self.slope_table.index(i) for i in self.slope_table.selection()}
+        if not chosen:
+            self.complain("Click a row in the table first.")
+            return
+        self.complain()
+        index = self.series.current()
+        self.slopes[index] = [s for n, s in enumerate(self.slopes.get(index, [])) if n not in chosen]
+        self.redraw()
+
+    def clear_slopes(self):
+        self.complain()
+        self.first = None
+        self.slopes[self.series.current()] = []
+        self.redraw()
+
+    def measure_slopes(self, index, fitted):
+        """Fill the table, give the graph its lines, and return the slopes."""
+        found = [(a, b, self.slope(index, a, b)) for a, b in self.slopes.get(index, [])]
+        low, high = self.plot.x_range()
+        rows, self.plot.lines = [], []
+        for n, (a, b, s) in enumerate(found, 1):
+            by_fit = "–"
+            if fitted and b is None:
+                step = 1e-5 * (abs(a) or high - low)
+                with np.errstate(all="ignore"):
+                    ends = np.asarray(fitted(np.array([a - step, a + step])), float)
+                by_fit = f"{(ends[1] - ends[0]) / (2 * step):.5g}" if np.isfinite(ends).all() else "–"
+            where = f"{s.low:.6g}" if b is None else f"{s.low:.5g} to {s.high:.5g}"
+            rows.append((n, where, *(("–", "–") if b is None else (f"{s.high - s.low:.5g}", f"{s.y_high - s.y_low:.5g}")),
+                         f"{s.slope:.5g}", by_fit))
+            reach = 0.12 * (high - low)
+            xs = np.linspace(s.low - reach, s.high + reach, 60) if b is None else np.linspace(s.low, s.high, 60)
+            self.plot.lines.append((xs, s.y_low + s.slope * (xs - s.low),
+                                    [(s.low, s.y_low)] + ([] if b is None else [(s.high, s.y_high)]), str(n)))
+        if self.first is not None:
+            s = self.data.series[index]
+            try:
+                height = lab.slope_at(s.x, s.y, self.first).y_low
+                self.plot.lines.append((np.array([]), np.array([]), [(self.first, height)], ""))
+            except ValueError:
+                pass
+        if [tuple(map(str, self.slope_table.item(i)["values"])) for i in self.slope_table.get_children()] != [
+                tuple(map(str, r)) for r in rows]:
+            fill_table(self.slope_table, rows)
+        return found
+
+    def in_view(self):
+        """(xs, ys) of the chosen series between the left and right edges of the graph."""
+        if not self.data:
+            return [], []
+        s = self.data.series[self.series.current()]
+        low, high = self.plot.x_range()
+        pairs = [(x, y) for x, y in zip(s.x, s.y) if low <= x <= high]
+        return [p[0] for p in pairs], [p[1] for p in pairs]
+
+    def size_plot(self, _event=None):
+        """Give the graph whatever height the rest of the page leaves."""
+        others = self.body.winfo_reqheight() - self.plot.winfo_reqheight()
+        height = max(self.LEAST, self.view.winfo_height() - others)
+        if abs(height - self.plot.winfo_reqheight()) > 2:
+            self.plot.config(height=height - 2)  # the border adds 2
 
     def say(self, text, bad=False):
         self.info.config(fg=ERROR if bad else INK)
@@ -627,11 +984,19 @@ class GraphView(tk.Frame):
         self.data = data
         names = [s.name for s in data.series]
         names = [f"{n} ({i})" if names.count(n) > 1 else n for i, n in enumerate(names, 1)]
-        self.series.config(values=names)
-        self.series.current(0)
+        self.series.set_values(names)
+        for widget in (self.series_words, self.series):  # a choice of one is no choice
+            widget.grid() if len(names) > 1 else widget.grid_remove()
+        self.looks.pack(fill=tk.X, pady=(8, 0), before=self.plot)
+        self.update_idletasks()
+        self.size_plot()
         self.style.set("Line" if max(len(s.x) for s in data.series) > 60 else "Points")
         self.fit.set("None")
-        for var in (self.log_x, self.log_y, self.peaks, self.area):
+        for store in (self.regions, self.slopes, self.found_slopes):
+            store.clear()
+        self.tool.set("Zoom")
+        self.change_tool()
+        for var in (self.log_x, self.log_y, self.peaks):
             var.set(False)
         self.plot.style, self.plot.log_x, self.plot.log_y = self.style.get(), False, False
         self.plot.set_data(data.series, data.x_name, names[0] if len(names) == 1 else "")
@@ -647,20 +1012,19 @@ class GraphView(tk.Frame):
         self.analyse()
 
     def analyse(self):
-        """Fit, peaks and area for the chosen series, using only what is in view from left to right."""
+        """Fit and peaks for the chosen series, using only what is in view from left to right, and its areas."""
         if not self.data or not self.winfo_exists():
             return
-        index = max(0, self.series.current())
+        index = self.series.current()
         s, plot = self.data.series[index], self.plot
-        low, high = plot.x_range()
-        pairs = [(x, y) for x, y in zip(s.x, s.y) if low <= x <= high]
-        xs, ys = [p[0] for p in pairs], [p[1] for p in pairs]
-        part = f" ({len(pairs):,} in view)" if len(pairs) != len(s.x) else ""
+        xs, ys = self.in_view()
+        part = f" ({len(xs):,} in view)" if len(xs) != len(s.x) else ""
         lines = [f"{s.name}: {len(s.x):,} points{part}"]
-        plot.curves, plot.marks, plot.shade = [], [], None
+        plot.curves, plot.marks = [], []
+        fitted = None
         if self.fit.get() != "None":
             try:
-                found = lab.fit_curve(self.fit.get(), xs, ys)
+                found = fitted = lab.fit_curve(self.fit.get(), xs, ys)
                 plot.curves = [(found, COLOURS[index % len(COLOURS)] if plot.style == "Points" else INK)]
                 lines.append(f"{found.kind} fit: {found.equation}    R² = {found.r2:.5f}")
             except ValueError as exc:
@@ -675,13 +1039,17 @@ class GraphView(tk.Frame):
                 lines += [f"   x = {p.x:.6g}, y = {p.y:.5g}, width at half height {p.width:.4g}" for p in biggest]
             except ValueError as exc:
                 lines.append(f"Peaks: {exc}")
-        if self.area.get():
-            try:
-                lines.append(f"Area in view: {lab.area_under(xs, ys, low, high):.6g} above a straight baseline, "
-                             f"{lab.area_under(xs, ys, low, high, baseline=False):.6g} down to zero")
-                plot.shade = (min(xs), max(xs))
-            except ValueError as exc:
-                lines.append(f"Area: {exc}")
+        areas, total = self.measure_areas(index)
+        if areas:
+            one = len(areas) == 1
+            lines.append(f"{'Area' if one else f'{len(areas)} areas, total'} {total:.6g}, measured "
+                         f"{'above a straight baseline' if self.baseline.get() == 'Straight line' else 'down to zero'}")
+        slopes = self.measure_slopes(index, fitted)
+        for n, (_a, b, m) in enumerate(slopes, 1):
+            lines.append(f"Slope {n}: {m.slope:.5g} " + (f"at x = {m.low:.6g}" if b is None else f"from x = {m.low:.6g} to {m.high:.6g}"))
+        if (areas or slopes) and lab.doubles_back(s.x):
+            lines.append("⚠ x goes out and comes back, as in a cyclic scan, so both passes are mixed together here. "
+                         "Import one sweep at a time for areas and slopes.")
         if self.data.skipped:
             lines.append(f"{self.data.skipped:,} cell(s) that weren't numbers were skipped.")
         plot.draw()
@@ -702,38 +1070,41 @@ class CalibrationView(Page):
         self.panel, self.line, self.units = panel, None, ""
         self.live = Debounce(self, self.show, 250)
         body = self.body
-        top = tk.Frame(body, bg=BG)
+        top = Flow(body, gap=6)
         top.grid(row=0, column=0, sticky="ew")
-        ttk.Button(top, text="Open file…", width=10, style="Primary.TButton", command=lambda: self.bring(open_file),
-                   takefocus=False).pack(side=tk.LEFT)
-        ttk.Button(top, text="Paste", width=5, command=lambda: self.bring(paste_table), takefocus=False).pack(side=tk.LEFT, padx=6)
-        ttk.Button(top, text="Example", width=7, command=self.example, takefocus=False).pack(side=tk.LEFT)
-        ttk.Button(top, text="Save picture", width=12, command=self.export, takefocus=False).pack(side=tk.RIGHT)
+        ttk.Button(top, text="Open file…", style="Primary.TButton", command=lambda: self.bring(open_file), takefocus=False)
+        ttk.Button(top, text="Paste", command=lambda: self.bring(paste_table), takefocus=False)
+        ttk.Button(top, text="Try an example", command=self.example, takefocus=False)
+        ttk.Button(top, text="Save picture", command=self.export, takefocus=False)
+        top.arrange()
         boxes = tk.Frame(body, bg=BG)
         boxes.grid(row=1, column=0, sticky="ew", pady=(8, 0))
         boxes.columnconfigure((0, 1), weight=1, uniform="half")
-        label(boxes, "Standards: concentration, signal").grid(row=0, column=0, sticky="w")
-        label(boxes, "Unknowns: one sample per line").grid(row=0, column=1, sticky="w", padx=(8, 0))
+        label(boxes, "Standards").grid(row=0, column=0, sticky="w")
+        label(boxes, "Unknowns").grid(row=0, column=1, sticky="w", padx=(8, 0))
         look = dict(height=7, width=10, font=UI_FONT, relief=tk.FLAT, bg=WHITE, fg=INK, padx=8, pady=6, highlightthickness=1,
                     highlightbackground=EDGE, highlightcolor=PURPLE, undo=True)
         self.standards, self.unknowns = tk.Text(boxes, **look), tk.Text(boxes, **look)
         self.standards.grid(row=1, column=0, sticky="ew")
         self.unknowns.grid(row=1, column=1, sticky="ew", padx=(8, 0))
-        wrap(label(body, "Put replicate signals on the same line: 2, 5.0, 5.1. An unknown can have a name: River: 13.5, 13.7")).grid(
+        wrap(label(body, "Standards: concentration, then signal (2, 5.0). Unknowns: one sample per line, with a name if you like (River: 13.5). "
+                         "Put repeat readings on the same line: 2, 5.0, 5.1")).grid(
             row=2, column=0, sticky="ew", pady=(2, 6))
         extra = tk.Frame(body, bg=BG)
         extra.grid(row=3, column=0, sticky="ew")
-        extra.columnconfigure((0, 1, 2), weight=1)
-        for column, text in enumerate(("Concentration unit", "Blank signals (optional)", "Dilution factor", "Confidence")):
+        extra.columnconfigure((0, 1, 2), weight=1, uniform="part")
+        for column, text in enumerate(("Unit", "Blank signals", "Dilution factor")):
             label(extra, text).grid(row=0, column=column, sticky="w", padx=(0, 6))
-        self.unit, self.blanks, self.dilution = entry(extra, 9, "µM"), entry(extra, 14), entry(extra, 7, "1")
+        self.unit, self.blanks, self.dilution = entry(extra, 5, "µM"), entry(extra, 5), entry(extra, 5, "1")
         for column, box in enumerate((self.unit, self.blanks, self.dilution)):
             box.grid(row=1, column=column, sticky="ew", padx=(0, 6))
             box.bind("<KeyRelease>", self.live)
-        self.level = ttk.Combobox(extra, values=["90 %", "95 %", "99 %"], state="readonly", width=6)
-        self.level.set("95 %")
-        self.level.grid(row=1, column=3, sticky="ns")
-        self.level.bind("<<ComboboxSelected>>", self.live)
+        sure = tk.Frame(extra, bg=BG)
+        sure.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(6, 0))
+        sure.columnconfigure(1, weight=1)
+        label(sure, "Confidence").grid(row=0, column=0, sticky="w", padx=(0, 8))
+        self.level = Choices(sure, ["95 %", "90 %", "99 %"], self.show)
+        self.level.grid(row=0, column=1, sticky="ew")
         for box in (self.standards, self.unknowns):
             box.bind("<KeyRelease>", self.live)
         self.answer = wrap(tk.Label(body, bg=CARD, fg=INK, font=UI_FONT, anchor="w", justify=tk.LEFT, padx=12, pady=8,
@@ -849,22 +1220,21 @@ class SafetyView(Page):
         super().__init__(parent)
         self.panel, self.job, self.asked, self.found = panel, None, 0, None
         body = self.body
-        row = tk.Frame(body, bg=BG)
-        row.grid(row=0, column=0, sticky="ew")
-        row.columnconfigure(0, weight=1)
-        self.query = entry(row, 20)
+        self.query = entry(body, 20)
         self.query.grid(row=0, column=0, sticky="ew")
         self.query.bind("<Return>", lambda _e: self.search())
-        self.go = ttk.Button(row, text="Look up", width=6, style="Primary.TButton", command=self.search, takefocus=False)
-        self.go.grid(row=0, column=1, padx=(6, 0))
+        ask = Flow(body, gap=6)  # under the box, each as wide as its words
+        ask.grid(row=1, column=0, sticky="ew", pady=(6, 8))
+        self.go = ttk.Button(ask, text="Look up", style="Primary.TButton", command=self.search, takefocus=False)
         if panel.source is not None:
-            ttk.Button(row, text="Use my drawing", width=13, command=self.from_drawing, takefocus=False).grid(row=0, column=2, padx=(6, 0))
-        wrap(label(body, "Type a name or CAS number. It is sent to PubChem only when you press the button.")).grid(
-            row=1, column=0, sticky="ew", pady=(4, 8))
+            ttk.Button(ask, text="Use my drawing", command=self.from_drawing, takefocus=False)
+        ask.arrange()
+        wrap(label(body, "Type a name or CAS number. It is sent to PubChem only when you press a button.")).grid(
+            row=2, column=0, sticky="ew", pady=(0, 8))
         self.card = tk.Frame(body, bg=CARD, highlightthickness=1, highlightbackground=EDGE, padx=14, pady=12)
-        self.card.grid(row=2, column=0, sticky="ew")
+        self.card.grid(row=3, column=0, sticky="ew")
         links = tk.Frame(body, bg=BG)
-        links.grid(row=3, column=0, sticky="ew", pady=(12, 0))
+        links.grid(row=4, column=0, sticky="ew", pady=(12, 0))
         links.columnconfigure(1, weight=1)
         label(links, "Look further (opens in your browser)", INK, 10, "bold").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 4))
         for n, (text, what, command) in enumerate((
@@ -872,13 +1242,13 @@ class SafetyView(Page):
                 ("Will these react?", "CAMEO's tool for mixing chemicals", lambda: self.visit(safety.CAMEO_REACTIVITY)),
                 ("NIOSH Pocket Guide", "Workplace exposure limits", lambda: self.visit(safety.NIOSH)),
                 ("Supplier SDS", "Web search for the safety data sheet", self.search_sds)), 1):
-            ttk.Button(links, text=text, command=command, width=18, takefocus=False).grid(row=n, column=0, sticky="w", pady=2)
-            label(links, what).grid(row=n, column=1, sticky="w", padx=8)
+            ttk.Button(links, text=text, command=command, takefocus=False).grid(row=n, column=0, sticky="ew", pady=2)
+            wrap(label(links, what)).grid(row=n, column=1, sticky="ew", padx=8)
         self.note = wrap(label(body, "", SUCCESS))
-        self.note.grid(row=4, column=0, sticky="ew", pady=4)
+        self.note.grid(row=5, column=0, sticky="ew", pady=4)
         wrap(tk.Label(body, bg=NOTE, fg=INK, font=font(9), anchor="w", justify=tk.LEFT, padx=12, pady=8, text=(
             "This is a starting point, not a risk assessment. Follow the SDS for your exact product and your lab's own rules. "
-            "This app never judges whether chemicals can be mixed."))).grid(row=5, column=0, sticky="ew", pady=8)
+            "This app never judges whether chemicals can be mixed."))).grid(row=6, column=0, sticky="ew", pady=8)
         self.bind("<Destroy>", self.closed, add="+")
         self.message("Nothing looked up yet.", MUTED)
 
@@ -991,7 +1361,8 @@ class SafetyView(Page):
 
 # ---------- the panel ----------
 class LabPanel(ChemCalculatorsPanel):
-    title, catalog = "Lab", CATALOG
+    title, catalog, chooser, unit_buttons = "Lab", CATALOG, Choices, 3
+    pills = None
     widgets = {("Unit converter", "Units"): UnitCard, ("Concentration converter", "Concentration"): ConcentrationCard,
                ("Error propagation", "Propagation"): UncertaintyCard, ("Reagent table", "Table"): ReagentCard}
     VIEWS = {"graphs": ("Graphs", GraphView), "calibration": ("Calibration", CalibrationView),
@@ -1002,6 +1373,7 @@ class LabPanel(ChemCalculatorsPanel):
         """source: the 2D editor (optional). board: a TimerBoard shared with the main window (optional)."""
         self.source, self.views = source, {}  # the first card already looks at these
         super().__init__(parent)
+        wrap(self.constant)
         self.board = board or TimerBoard(self.winfo_toplevel())
         self.build_tabs()
 
@@ -1024,6 +1396,32 @@ class LabPanel(ChemCalculatorsPanel):
             button.grid(row=n // 4, column=n % 4, sticky="ew", padx=1, pady=1)
             self.tabs[key] = button
         bar.columnconfigure((0, 1, 2, 3), weight=1, uniform="tab")
+
+    # ---------- the calculators of a tab, as buttons rather than a list to open ----------
+    def show_category(self):
+        if self.pills is None:
+            self.pills = Choices(self.choice.master, command=self.pick)
+            self.pills.grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, 4))
+            self.choice.grid_remove()
+        self.pills.set_values(self.catalog[self.category.get()])
+        super().show_category()
+
+    def pick(self):
+        self.choice.set(self.pills.get())
+        self.show_calculator()
+
+    def show_calculator(self):
+        self.pills.set(self.choice.get())
+        super().show_calculator()
+
+    def show_form(self):
+        super().show_form()
+        # with nothing to solve for, the equation buttons may use the whole row
+        self.form_box.master.columnconfigure(3, weight=1 if self.current["targets"] else 0)
+        note = MEANING.get(self.choice.get())
+        if note and not self.card:
+            self.constant.config(text=note, justify=tk.LEFT)
+            self.constant.grid()
 
     def open_calculators(self, name):
         changed = name != self.category.get()

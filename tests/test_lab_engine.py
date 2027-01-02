@@ -240,3 +240,45 @@ def test_peaks_and_area():
     assert lab.find_peaks([1, 2, 3], [1, 1, 1]) == [] and lab.find_peaks([1, 2, 3, 4], [0, 1, 1, 0])[0].y == 1
     with pytest.raises(ValueError):
         lab.area_under(x, y, 30, 40)
+
+
+# ---------- areas and slopes on a graph ----------
+def test_integrate():
+    x = np.linspace(0, 4, 401)
+    got = lab.integrate(x, x + 1, 3, 1, "zero")
+    assert (got.low, got.high, got.base) == (1, 3, (0, 0)) and got.area == pytest.approx(6)
+    assert lab.integrate(x, x + 1, 1, 3).area == pytest.approx(0)
+    assert lab.integrate(x[::-1], 1 - x[::-1], -5, 99, "zero").area == pytest.approx(-4)
+    with pytest.raises(ValueError):
+        lab.integrate(x, x, 8, 9)
+
+
+def test_peak_limits_stop_at_the_valley_and_at_the_tail():
+    x = np.linspace(0, 100, 2001)
+    y = np.exp(-(x - 30) ** 2 / 8) + np.exp(-(x - 37) ** 2 / 8) + .5 * np.exp(-(x - 80) ** 2 / 8)
+    a, b, c = lab.peak_limits(x, y)
+    assert a[1] == b[0] == pytest.approx(33.5, abs=.1)
+    assert 15 < a[0] < 25 and 42 < b[1] < 52 and 68 < c[0] < 76
+    assert lab.integrate(x, y, *c).area == pytest.approx(.5 * (8 * np.pi) ** .5, rel=.01)
+    assert lab.peak_limits(x, x) == []
+
+
+def test_slopes():
+    x = np.array([0, .5, 2, 3, 5, 6, 9.])
+    for at in (0, 1.3, 5, 9):  # exact for a parabola, however the points are spaced, ends included
+        assert lab.slope_at(x, 1e6 + 3 * x ** 2 - x, at, 5).slope == pytest.approx(6 * at - 1, abs=1e-6)
+    fine = np.linspace(0, 3, 301)
+    assert lab.slope_at(fine[::-1], np.sin(fine[::-1]), 1).slope == pytest.approx(np.cos(1), abs=1e-4)
+    got = lab.slope_between(x, 2 * x + 1, 5, 2)
+    assert (got.low, got.high, got.y_low, got.y_high, got.slope) == (2, 5, 5, 11, 2)
+    assert lab.slope_between([0, 0, 1, 1], [0, 2, 4, 6], 0, 1).slope == 4  # replicates are averaged
+    for bad in (lambda: lab.slope_at(x, x, 10), lambda: lab.slope_between(x, x, 2, 2), lambda: lab.slope_at([1, 1, 2], [1, 2, 3], 1)):
+        with pytest.raises(ValueError):
+            bad()
+
+
+def test_doubles_back():
+    out = np.linspace(-1, 1, 50)
+    assert lab.doubles_back(np.concatenate([out, out[::-1]]))
+    assert not lab.doubles_back(out) and not lab.doubles_back(out[::-1])
+    assert not lab.doubles_back(np.random.default_rng(1).random(200))
