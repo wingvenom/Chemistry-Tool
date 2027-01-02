@@ -318,6 +318,11 @@ class UnitCard(tk.Frame):
         self.grid_box.grid(row=2, column=0, sticky="ew")
         self.grid_box.set(units[0], "25" if quantity == "Temperature" else "1")
 
+    def load_example(self, raw):
+        self.quantity.set("Mass")
+        self.new_quantity()
+        self.grid_box.set("g", raw["value"][0])
+
     def say(self, problem):
         self.message.config(text=problem or "Type in any box and the rest follow.", fg=ERROR if problem else MUTED)
 
@@ -342,6 +347,11 @@ class ConcentrationCard(tk.Frame):
         self.mass.bind("<KeyRelease>", lambda _e: self.show())
         self.known = None
         self.grid_box.set("M", "1")
+
+    def load_example(self, raw):
+        self.mass.delete(0, tk.END)
+        self.mass.insert(0, raw["mm"][0])
+        self.grid_box.set("M", raw["value"][0])
 
     def from_drawing(self):
         smiles = self.panel.drawn()
@@ -373,11 +383,13 @@ class ConcentrationCard(tk.Frame):
 
 
 class UncertaintyCard(tk.Frame):
+    FORMULA, VALUES = "m/(M*V)", {"m": ("0.5844", "0.0001"), "M": ("58.44", "0.01"), "V": ("0.1000", "0.0001")}
+
     def __init__(self, parent, panel):
         super().__init__(parent, bg=BG)
         self.columnconfigure(0, weight=1)
         label(self, "Formula", INK, 10).grid(row=0, column=0, sticky="w")
-        self.formula = entry(self, 30, "m/(M*V)")
+        self.formula = entry(self, 30, self.FORMULA)
         self.formula.grid(row=1, column=0, sticky="ew")
         self.help = wrap(label(self, "Any names you like, with + − * / ^ ( ) and sqrt, ln, log, exp. Each value's error is "
                                      "taken to be independent of the others."))
@@ -391,8 +403,19 @@ class UncertaintyCard(tk.Frame):
         self.shares = tk.Frame(self, bg=BG)
         self.shares.grid(row=5, column=0, sticky="ew")
         self.boxes, self.names = {}, None
-        self.kept = {"m": ("0.5844", "0.0001"), "M": ("58.44", "0.01"), "V": ("0.1000", "0.0001")}
+        self.kept = dict(self.VALUES)
         self.formula.bind("<KeyRelease>", lambda _e: self.rebuild())
+        self.rebuild()
+
+    def example_words(self):
+        r = lab.propagate(self.FORMULA, {k: (float(a), float(b)) for k, (a, b) in self.VALUES.items()})
+        given = [f"Formula: {self.FORMULA}", *(f"{k} = {a} ± {b}" for k, (a, b) in self.VALUES.items())]
+        return "  ·  ".join(given), lab.plus_minus(r.value, r.uncertainty)
+
+    def load_example(self, _raw):
+        self.formula.delete(0, tk.END)
+        self.formula.insert(0, self.FORMULA)
+        self.names, self.boxes, self.kept = None, {}, dict(self.VALUES)
         self.rebuild()
 
     def rebuild(self):
@@ -450,6 +473,7 @@ class UncertaintyCard(tk.Frame):
 class ReagentCard(tk.Frame):
     UNITS = ("mg", "g", "mmol", "mol", "mL", "µL", "equiv")
     START = (("Salicylic acid", "C7H6O3", "1", "2.0", "g", ""), ("Acetic anhydride", "C4H6O3", "1", "5.0", "mL", "1.082"))
+    PRODUCT = ("C9H8O4", "1", "")
 
     def __init__(self, parent, panel):
         super().__init__(parent, bg=BG)
@@ -475,13 +499,35 @@ class ReagentCard(tk.Frame):
         product.columnconfigure(1, weight=1, uniform="part")
         for column, text in enumerate(("Product formula", "Coefficient", "Obtained, mg")):
             label(product, text).grid(row=0, column=column, sticky="w", padx=(0, 4))
-        self.product, self.coefficient, self.actual = entry(product, 6, "C9H8O4"), entry(product, 4, "1"), entry(product, 6)
+        self.product, self.coefficient, self.actual = (
+            entry(product, width, text) for width, text in zip((6, 4, 6), self.PRODUCT))
         for column, box in enumerate((self.product, self.coefficient, self.actual)):
             box.grid(row=1, column=column, sticky="ew", padx=(0, 4))
             box.bind("<KeyRelease>", self.live)
         self.answer = wrap(tk.Label(self, bg=CARD, fg=PURPLE, font=font(12, "bold"), anchor="w", justify=tk.LEFT,
                                     padx=12, pady=8, highlightthickness=1, highlightbackground=EDGE))
         self.answer.grid(row=5, column=0, sticky="ew", pady=8)
+        self.show()
+
+    def example_words(self):
+        reagents = [lab.Reagent(name, lab.molar_mass_of(formula), float(amount), unit, float(n), float(density) if density else None)
+                    for name, formula, n, amount, unit, density in self.START]
+        rows = lab.reagent_table(reagents)
+        best = lab.theoretical_mg(rows, reagents, lab.molar_mass_of(self.PRODUCT[0]), float(self.PRODUCT[1]))
+        given = [f"{amount} {unit} {name.lower()} ({formula})" for name, formula, _n, amount, unit, _d in self.START]
+        limiting = next(r.name for r in rows if r.limiting)
+        return ("  ·  ".join([*given, f"Product: {self.PRODUCT[0]}"]),
+                f"Limiting: {limiting.lower()}  |  Theoretical yield: {best:.4g} mg")
+
+    def load_example(self, _raw):
+        for row in self.rows:
+            row[-1].destroy()
+        self.rows = []
+        for values in self.START:
+            self.add(values)
+        for box, text in zip((self.product, self.coefficient, self.actual), self.PRODUCT):
+            box.delete(0, tk.END)
+            box.insert(0, text)
         self.show()
 
     def add(self, values=("", "", "1", "1", "equiv", "")):

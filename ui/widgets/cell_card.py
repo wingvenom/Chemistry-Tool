@@ -148,6 +148,13 @@ class CellCard(tk.Frame):
         self.work.set(self.work_lines([*found.steps, *found.notes, f"Conclusion: {found.verdict}"]))
         self.work.grid()
 
+    def load_example(self, raw):
+        self.picked = [redox.find(raw[key][0]) for key in ("a", "b")]
+        self.slot.set(0)
+        self.role.set(ROLES[0])
+        self.query.set("")  # fills the table again
+        self.calculate()
+
     def nernst(self):
         if self.result:
             self.to_nernst(self.result.e_cell, self.result.n)

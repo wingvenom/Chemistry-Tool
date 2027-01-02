@@ -1122,6 +1122,11 @@ TEMPLATES = {
     ("van 't Hoff", "van 't Hoff"): "ln({k2} ÷ {k1}) = ({dh} kJ/mol ÷ R)(1/{t1} − 1/{t2})",
     ("Clausius-Clapeyron", "Two point"): "ln({p2} ÷ {p1}) = ({dh} kJ/mol ÷ R)(1/{t1} − 1/{t2})",
     ("Calorimetry", "q = mcΔT"): "{q} = {m} g × {c} × {dt} °C",
+    ("Enthalpy of reaction", "Heats of formation"): "{quantity} of {eq}: products minus reactants",
+    ("Enthalpy of reaction", "Bond energies"): "bonds broken ({broken}) minus bonds formed ({formed})",
+    ("Enthalpy of reaction", "Hess's law"): "{eq}: add up the given reactions, reversed or multiplied as needed",
+    ("Heating curve", "Heating curve"): "{m} g from {t1} K to {t2} K, one step for each phase and each change",
+    ("Phase diagram", "Phase diagram"): "find {t1} K and {p1} atm on the diagram of {substance}",
     ("ΔH and ΔU", "ΔH = ΔU + ΔnRT"): "{dh} = {du} + {dn} × 0.0083145 × {t}",
     ("ΔH and ΔU", "First law"): "ΔU = {q} + {w}",
     ("Gibbs free energy", "ΔH and ΔS"): "ΔG° = {dh} kJ/mol − {t} K × {ds} J/(mol·K) ÷ 1000",
@@ -1263,7 +1268,39 @@ def _extra(calc: str, form: str, v: dict) -> tuple[list[str], tuple, dict]:
             joined = redox.cell(redox.find(v["a"]), redox.find(v["b"]))
             steps = [*joined.steps, *joined.notes, f"E° values: {redox.SOURCE}"]
             meta["tag"] = joined.verdict
+    elif calc in ("Enthalpy of reaction", "Heating curve", "Phase diagram"):
+        steps, meta = _thermo(calc, form, v)
     return steps, table, meta
+
+
+def thermo_result(form: str, v: dict):
+    """The engines.thermo result for a reaction typed into the plain boxes."""
+    from engines import thermo  # here, because thermo uses this module's balancing
+    if form == "Heats of formation":
+        return thermo.formation(v["eq"], v["quantity"], _own_values(v["values"]))
+    if form == "Bond energies":
+        return thermo.bond_energy(thermo.read_bonds(v["broken"]), thermo.read_bonds(v["formed"]), _own_values(v["values"]))
+    given = [part.rpartition(":") for part in v["given"].split(";") if part.strip()]
+    return thermo.hess([(equation or dh, dh if equation else "") for equation, _, dh in given], v["eq"])
+
+
+def _own_values(text: str | None) -> dict[str, str]:
+    """ "CH4(g): -74.8; H2O(l): -285.8" as {name: value}."""
+    parts = [part.rpartition(":") for part in (text or "").split(";") if part.strip()]
+    if not all(name.strip() for name, *_ in parts):
+        raise ValueError("Write your own values like: CH4(g): -74.8; H2O(l): -285.8")
+    return {name.strip(): value.strip() for name, _, value in parts}
+
+
+def _thermo(calc: str, form: str, v: dict) -> tuple[list[str], dict]:
+    if calc == "Enthalpy of reaction":
+        found = thermo_result(form, v)
+        return [*found.steps, *found.notes], {"tag": found.verdict} if found.verdict else {}
+    from engines import phases
+    if calc == "Heating curve":
+        curve = phases.heating(v["m"], round(v["t1"] - 273.15, 9), round(v["t2"] - 273.15, 9))
+        return [*curve.steps, *curve.notes, phases.WATER_SOURCE], {}
+    return [f"Lines from {phases.SUBSTANCES[v['substance']].source}"], {}
 
 
 def explain(calc: str, form: str, values: dict, answer: str, given: tuple[str, ...] = ()) -> CalcResult:
@@ -1863,6 +1900,17 @@ def solve_formula(formula: str, target: str, raw: dict[str, tuple[str, str]]) ->
              work_line("head", "Answer"), work_line("text", f"{slot['symbol']} = {value:.6g} {unit}".rstrip())]
     work += [work_line("text", line) for line in steps if line.startswith(("To ", "Conclusion"))]
     return FormulaResult(value, rounded, tuple(steps), work=tuple(work))
+
+
+def example_words(formula: str, raw: dict[str, tuple[str, str]], target: str) -> tuple[str, str]:
+    """(what is given, what comes out) for a card filled in with `raw`, worked out the way the card does it."""
+    slots = {s["key"]: s for s in FORMULAS[formula]["slots"]}
+    filled = {k: (s["default"], next(iter(s["units"]))) for k, s in slots.items()} | raw
+    result = solve_formula(formula, target, filled)
+    if result.error or result.bad:
+        raise ValueError(result.error or f"The example leaves out {', '.join(result.bad)}.")
+    given = [f"{slots[k]['symbol']} = {text} {unit}".rstrip() for k, (text, unit) in raw.items()]
+    return "  ·  ".join(given), f"{slots[target]['symbol']} = {result.rounded} {next(iter(slots[target]['units']))}".rstrip()
 
 
 _GAS_LAW = ("ideal_gas", "density", "osmotic", "kp_kc", "vdw", "faraday_gas")  # these use R in L·atm

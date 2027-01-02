@@ -151,6 +151,15 @@ class FractionCard(tk.Frame):
             if key != self.target:
                 self.text[key].set(str(value))
 
+    def load_example(self, raw, target):
+        """Fill every box. raw: {slot key: (text, unit)}; a box that isn't in it goes back to its starting value."""
+        for key, slot in self.slots.items():
+            text, unit = raw.get(key, (slot["default"], next(iter(slot["units"]))))
+            self.unit[key].set(unit)
+            self.text[key].set(text)
+        self.presets.set("")
+        self.set_target(target)
+
     def set_target(self, target):
         """Rebuild the fraction with `target` alone on the left."""
         self.target, self.fitted = target, None
@@ -281,6 +290,8 @@ class FractionCard(tk.Frame):
 
 
 class SolubilityCard(FractionCard):
+    example_salt = "CaF2"
+
     def __init__(self, parent, salt="CaF2"):
         super().__init__(parent, ce.ksp_card(salt))
         for widget in self.grid_slaves():
@@ -295,6 +306,12 @@ class SolubilityCard(FractionCard):
         self.salt.bind("<KeyRelease>", lambda _e: self.use_salt())
         self.ions = tk.Label(row, bg=CARD, fg=PURPLE, padx=8, text=ce.FORMULAS[self.formula]["note"])
         self.ions.pack(side=tk.LEFT)
+
+    def load_example(self, raw, target):
+        self.salt.delete(0, tk.END)
+        self.salt.insert(0, self.example_salt)
+        self.use_salt()
+        super().load_example(raw, target)
 
     def use_salt(self):
         """Switch the equation to match the salt, keeping what has been typed."""

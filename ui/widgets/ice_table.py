@@ -67,6 +67,18 @@ class IceTable(tk.Frame):
         e.bind("<Return>", lambda _e: self.calculate())
         return e
 
+    def load_example(self, raw):
+        for side, text in zip(self.sides, raw["eq"][0]):
+            side.var.set(text)
+        self.build()
+        start = dict(part.strip().split("=") for part in raw["initial"][0].split(","))
+        for species, box in self.initial.items():
+            box.var.set(start.get(species.partition("(")[0], ""))
+        for box in self.final.values():
+            box.var.set("")
+        self.k.var.set(raw["k"][0])
+        self.calculate()
+
     def cell(self, row, column, bg=WHITE):
         frame = tk.Frame(self.grid_frame, bg=bg, padx=6, pady=5)
         frame.grid(row=row, column=column, sticky="nsew", padx=1, pady=1)

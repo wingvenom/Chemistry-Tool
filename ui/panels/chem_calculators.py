@@ -3,6 +3,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from engines import calc_engine as ce
+from engines import phases
 from engines import redox
 from engines.calc_engine import CONC, ENERGY, ENTROPY, LENGTH, MASS, PRES, TEMP, TIME, VOL
 from ui.panels.widgets import Debounce, FractionEq, Segmented, hug
@@ -375,7 +376,31 @@ def cell_text(c):
             f"Electrons transferred: n = {c.n}\nElectron flow: {c.flow}")
 
 
+def reaction_heat(form):
+    def solve(v):
+        found = ce.thermo_result(form, v)
+        if getattr(found, "missing", ()):
+            raise ValueError("Still needed: " + "; ".join(found.missing))
+        return found.answer
+    return solve
+
+
+def heating_curve(v):
+    return phases.heating(v["m"], round(v["t1"] - 273.15, 9), round(v["t2"] - 273.15, 9)).answer
+
+
+def phase_diagram(v):
+    here = (v["t1"], v["p1"])
+    lines = [phases.phase_at(v["substance"], *here).text]
+    if v["t2"] is not None:
+        there = (v["t2"], v["p2"] if v["p2"] is not None else v["p1"])
+        lines += [phases.phase_at(v["substance"], *there).text,
+                  phases.journey(v["substance"], here, there, lambda t, p: f"{g(t)} K, {g(p)} atm")[0]]
+    return "\n".join(lines)
+
+
 TT = F("t", "Temperature", units=TEMP)
+OWN = F("values", "Your own values (optional)", "text", optional=True)
 HALVES = [p.text for p in redox.POTENTIALS]
 CURRENT = ("i", "Current", {"A": (1, 0), "mA": (1e-3, 0)}, 1, "A")
 DURATION = ("t", "Time", TIME, 1, "s")
@@ -405,7 +430,7 @@ CALCULATORS = {
             Form("From two yields", "% yield = actual ÷ theoretical × 100",
                  [F("actual", "Actual yield, g"), F("theory", "Theoretical yield, g")],
                  lambda v: f"Percent yield: {g(ce.percent_yield(v['actual'], v['theory']))} %",
-                 {"actual": "15", "theory": "18"})],
+                 {"actual": "15.0", "theory": "18.0"})],
         "Molar mass and moles": [Form("Molar mass", "n = mass ÷ M", [
             F("type", "Input type", "choice", choices=["Formula", "SMILES"]),
             F("substance", "Substance", "text"),
@@ -416,17 +441,17 @@ CALCULATORS = {
         "Molarity and molality": [
             Form("Molarity", "M = n ÷ V", [F("c", "Molarity", units=CONC), F("n", "Moles of solute, mol"),
                  F("v", "Solution volume", units=VOL)], concentration("M", "v"),
-                 {"n": "0.5", "v": "2"}, ["c", "n", "v"]),
+                 {"n": "0.500", "v": "2.00"}, ["c", "n", "v"]),
             Form("Molality", "m = n ÷ kg of solvent", [F("c", "Molality, mol/kg"),
                  F("n", "Moles of solute, mol"), F("kg", "Solvent mass", units=MASS)],
-                 concentration("m", "kg"), {"n": "0.5", "kg": "1"}, ["c", "n", "kg"])],
+                 concentration("m", "kg"), {"n": "0.500", "kg": "1.00"}, ["c", "n", "kg"])],
         "Dilution": [Form("Dilution", "C1·V1 = C2·V2", [F("c1", "C1", units=CONC), F("v1", "V1", units=VOL),
                      F("c2", "C2", units=CONC), F("v2", "V2", units=VOL)], dilution,
-                     {"c1": "12", "c2": "1", "v2": "0.5"}, ["v1", "c1", "c2", "v2"])],
+                     {"c1": "12.0", "c2": "1.00", "v2": "0.500"}, ["v1", "c1", "c2", "v2"])],
         "Solution prep": [Form("Weigh a solid", "mass = M × V × molar mass ÷ purity", [
             F("c", "Molarity", units=CONC), F("v", "Volume", units=VOL), F("mm", "Molar mass, g/mol"),
             F("purity", "Purity, 0–1 (optional)", optional=True)], prep,
-            {"c": "0.5", "v": "0.25", "mm": "58.44"})],
+            {"c": "0.500", "v": "0.250", "mm": "58.44"})],
         "Buffer prep": [Form("Weigh both forms", "pH = pKa + log([A⁻]/[HA])", [
             F("ph", "Target pH"), F("pka", "pKa"), F("c", "Total concentration", units=CONC),
             F("v", "Volume", units=VOL), F("mma", "Acid molar mass, g/mol"),
@@ -440,11 +465,11 @@ CALCULATORS = {
     "Gases": {
         "Ideal gas": [Form("Ideal gas", "P·V = n·R·T", [F("p", "Pressure", units=PRES),
             F("v", "Volume", units=VOL), F("n", "Moles, mol"), T], gas,
-            {"p": "1", "n": "1", "t": "273.15"}, ["v", "p", "n", "t"])],
+            {"p": "1.00", "n": "1.00", "t": "273.15"}, ["v", "p", "n", "t"])],
         "Combined gas law": [P("Combined", "P1·V1 ÷ T1 = P2·V2 ÷ T2", [
             ("p2", "P2", PRES, -1, "atm"), ("p1", "P1", PRES, 1, "atm"), ("v1", "V1", VOL, 1, "L"),
             ("t1", "T1", TEMP, -1, "K"), ("v2", "V2", VOL, -1, "L"), ("t2", "T2", TEMP, 1, "K")],
-            {"p1": "1", "v1": "2", "t1": "300", "v2": "1", "t2": "300"})],
+            {"p1": "1.00", "v1": "2.00", "t1": "298", "v2": "1.00", "t2": "348"})],
         "Partial pressure": [Form("Dalton", "P(i) = X(i)·P total", [F("moles", "Moles (N2=3, ...)", "text"),
             F("p", "Total pressure", units=PRES)], partial, {"moles": "N2=3, O2=1", "p": "2"})],
         "Graham's law": [P("Effusion", "rate1 ÷ rate2 = √(M2 ÷ M1)", [
@@ -454,7 +479,7 @@ CALCULATORS = {
         "Gas density and molar mass": [P("Density", "M = d·R·T ÷ P", [
             ("M", "M, g/mol", None, 1, "g/mol"), ("d", "Density, g/L", None, -1, "g/L"),
             ("T", "T", TEMP, -1, "K"), ("p", "P", PRES, 1, "atm")],
-            {"d": "1.964", "T": "273.15", "p": "1"}, ce.R)],
+            {"d": "1.964", "T": "273.15", "p": "1.00"}, ce.R)],
         "Real gas (van der Waals)": [Form("van der Waals", "(P + a·n²/V²)(V − n·b) = n·R·T", [
             F("gas", "Gas", "choice", choices=list(ce.VDW)), F("p", "Pressure", units=PRES),
             F("v", "Volume", units=VOL), F("n", "Moles, mol"), TT], vdw,
@@ -495,15 +520,15 @@ CALCULATORS = {
             Form("Boiling point", "ΔTb = i·Kb·m", [F("m", "Molality, mol/kg"),
                  F("i", "van 't Hoff i (optional, 1)", optional=True),
                  F("kc", "Kb (optional, water 0.512)", optional=True)],
-                 boil_freeze("boiling_rise", "Boiling point rises"), {"m": "1", "i": "2"}),
+                 boil_freeze("boiling_rise", "Boiling point rises"), {"m": "1.00", "i": "2"}),
             Form("Freezing point", "ΔTf = i·Kf·m", [F("m", "Molality, mol/kg"),
                  F("i", "van 't Hoff i (optional, 1)", optional=True),
                  F("kc", "Kf (optional, water 1.86)", optional=True)],
-                 boil_freeze("freezing_drop", "Freezing point drops"), {"m": "1", "i": "2"}),
+                 boil_freeze("freezing_drop", "Freezing point drops"), {"m": "1.00", "i": "2"}),
             Form("Osmotic pressure", "Π = i·M·R·T", [F("c", "Molarity", units=CONC), T,
                  F("i", "van 't Hoff i (optional, 1)", optional=True)],
                  lambda v: f"Π = {g(ce.osmotic_pressure(v['c'], v['t'], v['i'] or 1))} atm",
-                 {"c": "0.1", "t": "298", "i": "2"}),
+                 {"c": "0.100", "t": "298", "i": "2"}),
             Form("Vapor pressure", "P = X(solvent)·P°", [F("p0", "Pure solvent P°", units=PRES),
                  F("a", "Solvent, mol"), F("b", "Solute, mol")],
                  lambda v: f"P = {g(ce.vapor_pressure(v['p0'], v['a'], v['b']))} atm",
@@ -516,7 +541,26 @@ CALCULATORS = {
         "Calorimetry": [P("q = mcΔT", "q = m·c·ΔT", [
             ("q", "q, J", None, 1, "J"), ("m", "Mass, g", None, -1, "g"),
             ("c", "c, J/(g·°C)", None, -1, "J/(g·°C)"), ("dt", "ΔT = Tf − Ti, °C", None, -1, "°C")],
-            {"m": "100", "c": "4.184", "dt": "5"})],
+            {"m": "100.0", "c": "4.184", "dt": "5.000"})],
+        "Enthalpy of reaction": [
+            Form("Heats of formation", "ΔH° = Σ n·ΔH°f(products) − Σ n·ΔH°f(reactants)", [
+                 EQ, F("quantity", "Find", "choice", choices=["ΔH°", "ΔS°", "ΔG°"]), OWN], reaction_heat("Heats of formation"),
+                 {"eq": ("CH4(g) + 2 O2(g)", "CO2(g) + 2 H2O(l)")}),
+            Form("Bond energies", "ΔH ≈ Σ(bonds broken) − Σ(bonds formed)", [
+                 F("broken", "Bonds broken", "text"), F("formed", "Bonds formed", "text"), OWN], reaction_heat("Bond energies"),
+                 {"broken": "4 C-H + 2 O=O", "formed": "2 C=O + 4 O-H"}),
+            Form("Hess's law", "ΔH(target) = Σ multiplier × ΔH(reaction)", [
+                 F("given", "Reactions and their ΔH, kJ", "text"), EQ], reaction_heat("Hess's law"),
+                 {"given": "C + O2 -> CO2: -393.5; H2 + 1/2 O2 -> H2O(l): -285.8; CH4 + 2 O2 -> CO2 + 2 H2O(l): -890.3",
+                  "eq": ("C + 2 H2", "CH4")})],
+        "Heating curve": [Form("Heating curve", "q = m·c·ΔT on the slopes      q = m·ΔH on the flat parts", [
+            F("m", "Mass of water, g"), F("t1", "From", units=TEMP), F("t2", "To", units=TEMP)], heating_curve,
+            {"m": "10.0", "t1": ("-10", "°C"), "t2": ("110", "°C")})],
+        "Phase diagram": [Form("Phase diagram", "temperature and pressure decide the phase", [
+            F("substance", "Substance", "choice", choices=list(phases.SUBSTANCES)), F("t1", "Temperature A", units=TEMP),
+            F("p1", "Pressure A", units=PRES), F("t2", "Temperature B (optional)", units=TEMP, optional=True),
+            F("p2", "Pressure B (optional)", units=PRES, optional=True)], phase_diagram,
+            {"substance": "Water", "t1": ("-10", "°C"), "p1": "1", "t2": ("110", "°C"), "p2": "1"})],
         "ΔH and ΔU": [
             Form("ΔH = ΔU + ΔnRT", "ΔH = ΔU + Δn(gas)·R·T", [F("dh", "ΔH, kJ"), F("du", "ΔU, kJ"),
                  F("dn", "Δn gas, mol"), TT], delta_h, {"du": "-100", "dn": "1", "t": "298"}, ["dh", "du"]),
@@ -555,7 +599,7 @@ CALCULATORS = {
             P("Gas volume", "V = I·t·R·T ÷ (n·F·P)", [("v", "Gas volume", VOL, -1, "L"), CURRENT, DURATION,
               ("tk", "Temperature", TEMP, 1, "K"), ("n", "Electrons per molecule", None, -1, ""),
               ("p", "Pressure", PRES, -1, "atm")],
-              {"i": "2.00", "t": "3600", "tk": "298.15", "n": "2", "p": "1"}, ce.FARADAY / ce.R)],
+              {"i": "2.00", "t": "3600", "tk": "298.15", "n": "2", "p": "1.00"}, ce.FARADAY / ce.R)],
     },
     "Kinetics": {
         "Rate law": [
@@ -582,11 +626,11 @@ CALCULATORS = {
                  ["ea", "k2", "t2", "k1", "t1"])],
         "Half-life": [
             Form("First order", "t½ = ln 2 ÷ k      [A] = [A]₀·e^(−kt)", order_fields("s⁻¹"), half(1),
-                 {"k": "0.05", "a0": "1", "time": "30"}),
+                 {"k": "0.0500", "a0": "1.00", "time": "30"}),
             Form("Zero order", "t½ = [A]₀ ÷ 2k      [A] = [A]₀ − kt", order_fields("M/s"), half(0),
-                 {"k": "0.05", "a0": "1"}),
+                 {"k": "0.0500", "a0": "1.00"}),
             Form("Second order", "t½ = 1 ÷ k[A]₀      1/[A] = 1/[A]₀ + kt", order_fields("M⁻¹·s⁻¹"), half(2),
-                 {"k": "0.05", "a0": "1"})],
+                 {"k": "0.0500", "a0": "1.00"})],
         "Integrated rate law": [integrated(1, "ln[A]t = ln[A]₀ − kt", "s⁻¹"),
                                     integrated(0, "[A]t = [A]₀ − kt", "M/s"),
                                     integrated(2, "1/[A]t = 1/[A]₀ + kt", "M⁻¹·s⁻¹")],
@@ -610,17 +654,17 @@ CALCULATORS = {
     "Light and lab": {
         "Photon energy": [
             P("E = hν", "E = h·ν", [("e", "E, J", None, 1, "J"), ("f", "ν, Hz", None, -1, "Hz")],
-              {"f": "5e14"}, ce.H),
+              {"f": "5.00e14"}, ce.H),
             P("E = hc/λ", "E = h·c ÷ λ", [("e", "E, J", None, 1, "J"), ("w", "λ", LENGTH, 1, "m")],
-              {"w": "500"}, ce.H * ce.C_LIGHT),
+              {"w": "532"}, ce.H * ce.C_LIGHT),
             P("c = λν", "c = λ·ν", [("w", "λ", LENGTH, 1, "m"), ("f", "ν, Hz", None, 1, "Hz")],
-              {"f": "5e14"}, ce.C_LIGHT)],
+              {"f": "5.00e14"}, ce.C_LIGHT)],
         "Retention factor": [P("Rf", "Rf = spot distance ÷ solvent distance", [
             ("rf", "Rf", None, 1, ""), ("spot", "Spot distance, cm", None, -1, "cm"),
-            ("front", "Solvent front, cm", None, 1, "cm")], {"spot": "2.4", "front": "6"})],
+            ("front", "Solvent front, cm", None, 1, "cm")], {"spot": "2.40", "front": "6.00"})],
         "Beer-Lambert": [Form("Beer-Lambert", "A = ε·l·c", [F("a", "Absorbance A"),
             F("e", "ε, L/(mol·cm)"), F("l", "Path length, cm"), F("c", "Concentration", units=CONC)],
-            beer, {"a": "0.5", "e": "100", "l": "1"}, ["c", "a", "e", "l"])],
+            beer, {"a": "0.500", "e": "125", "l": "1.00"}, ["c", "a", "e", "l"])],
     },
 }
 
@@ -706,6 +750,31 @@ def example_text(form):
     return "Example   " + "  ·  ".join(given) + "\nGives   " + "  |  ".join(filter(None, answer.split("\n")))
 
 
+# a form's name for a box -> the card's, where they differ
+CARD_KEYS = {"kc": "k", "high": "hi", "low": "lo", "actual": "a", "theory": "th", "M": "mm", "T": "t", "rate": "r",
+             "vmax": "vm"}
+# cards whose boxes don't match the plain form, or need something more
+CARD_EXAMPLES = {"vdw": {"v": "1.00", "n": "1.00", "t": "300", "a": "3.658", "b": "0.04286"},
+                 "ph": {"pk": "4.76", "a": "0.200", "b": "0.100"}, "poh": {"pk": "4.76", "a": "0.200", "b": "0.100"}}
+
+
+def card_example(formula, form):
+    """The form's example as ({slot key: (text, unit)}, slot key to solve for)."""
+    slots = {s["key"]: s for s in ce.FORMULAS[formula]["slots"]}
+
+    def named(key):
+        return key if key in slots else CARD_KEYS.get(key, key)
+
+    raw = {}
+    for key, value in CARD_EXAMPLES.get(formula, form["example"]).items():
+        if named(key) in slots:
+            text, unit = value if isinstance(value, tuple) else (value, next(iter(slots[named(key)]["units"])))
+            raw[named(key)] = (text, unit)
+    can = ce.targets(formula)
+    free = [named(t) for t in form["targets"] or can if named(t) in can and named(t) not in raw]
+    return raw, free[0]
+
+
 BG, OK, BAD, BAD_BG = WHITE, EDGE, ERROR, ERROR_BG
 
 
@@ -748,7 +817,10 @@ CARDS = {("Solution prep", "Weigh a solid"): "solution_prep", ("Dilution", "Dilu
 
 
 # calculators with their own widget: (calculator, form) -> kind
-TABLES = {("ICE table", "ICE"): "ice", ("Cell potential", "From the table"): "cell"}
+TABLES = {("ICE table", "ICE"): "ice", ("Cell potential", "From the table"): "cell",
+          ("Enthalpy of reaction", "Heats of formation"): "FormationCard",
+          ("Enthalpy of reaction", "Bond energies"): "BondCard", ("Enthalpy of reaction", "Hess's law"): "HessCard",
+          ("Heating curve", "Heating curve"): "HeatingCard", ("Phase diagram", "Phase diagram"): "PhaseCard"}
 
 
 def work_lines(steps):
@@ -853,8 +925,8 @@ class ChemCalculatorsPanel(tk.Frame):
         self.target_box = box(picks, [], self.show_fields, row=1, column=1)
         self.example = hug(tk.Label(body, bg=NOTE, fg=MUTED, justify=tk.LEFT, anchor="w", padx=12, pady=8))
         self.example.grid(sticky="ew", pady=6)
-        ttk.Button(body, text="Load example", command=self.load_example, takefocus=False).grid(
-            sticky="e", pady=(0, 6))
+        self.example_button = ttk.Button(body, text="Load example", command=self.load_example, takefocus=False)
+        self.example_button.grid(sticky="e", pady=(0, 6))
         self.form = tk.Frame(body, bg=BG)
         self.form.grid(sticky="ew")
         self.form.columnconfigure(1, weight=1)
@@ -925,6 +997,8 @@ class ChemCalculatorsPanel(tk.Frame):
             self.hidden.remove(self.form_box.master)
             self.target_label.grid_remove()
             self.target_box.grid_remove()
+        for widget in (self.example, self.example_button):  # every card has an example
+            self.hidden.remove(widget)
         for widget in self.hidden:
             widget.grid_remove()
         if own:
@@ -934,12 +1008,33 @@ class ChemCalculatorsPanel(tk.Frame):
         elif kind == "cell":
             from ui.widgets.cell_card import CellCard
             self.card = CellCard(self.body, cell_text, work_lines, self.open_nernst)
+        elif kind in ("HeatingCard", "PhaseCard"):
+            from ui.widgets import phase_cards
+            self.card = getattr(phase_cards, kind)(self.body, work_lines)
+        elif kind:
+            from ui.widgets import thermo_cards
+            self.card = getattr(thermo_cards, kind)(self.body, work_lines)
         elif formula == "ksp":
             self.card = SolubilityCard(self.body)
             self.card.set_target("ksp" if self.current["name"] == "Find Ksp" else "s")
         else:
             self.card = FractionCard(self.body, formula)
         self.card.grid(row=20, sticky="ew", pady=6)
+        self.example.config(text=self.card_words())
+
+    def card_words(self):
+        """The example as this card shows it: its own names for the boxes, and its own rounding."""
+        if hasattr(self.card, "example_words"):
+            given, found = self.card.example_words()
+        elif hasattr(self.card, "slots"):
+            given, found = ce.example_words(self.card.formula, *card_example(self.card.formula, self.current))
+            salt = getattr(self.card, "example_salt", "")
+            given = f"Salt: {salt}  ·  {given}" if salt else given
+        else:
+            start = getattr(self.card, "example_start", "")
+            text = example_text(self.current).replace(" (optional)", "")
+            return text.replace("Example   ", f"Example   {start}  ·  ", 1) if start else text
+        return f"Example   {given}\nGives   {found}"
 
     def open_nernst(self, e0, n):
         """Carry a standard cell over to the Nernst calculator, at the table's 25 °C."""
@@ -1125,3 +1220,9 @@ class ChemCalculatorsPanel(tk.Frame):
                     widget.config(bg=BG, highlightbackground=OK)
             if unit_box:
                 unit_box.set(unit)
+        if self.card:
+            self.live.cancel()  # the plain boxes are hidden, so their answer must stay hidden too
+        if hasattr(self.card, "slots"):
+            self.card.load_example(*card_example(self.card.formula, self.current))
+        elif self.card:
+            self.card.load_example(example_raw(self.current))
