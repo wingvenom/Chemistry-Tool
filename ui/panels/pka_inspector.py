@@ -5,9 +5,9 @@ from tkinter import ttk
 
 from engines import acid_base_engine as engine
 from ui.panels.widgets import Debounce
-from ui.theme import BAR, CARD, EDGE, HOVER, INK, LABEL, PURPLE, UI_FONT
+from ui.theme import BAR, CARD, EDGE, HALO, INK, LABEL, MUTED, NOTE, PURPLE, UI_FONT, font
 
-ACID, BASE, OTHER, MUTED = "#c0262d", "#1d4ed8", "#9aa0aa", "#5b616e"
+ACID, BASE, OTHER = "#c0262d", "#1d4ed8", "#9aa0aa"
 LEAST = "#15803d"
 ZOOM_MIN, ZOOM_MAX = 0.4, 5.0
 # what each inspector is about
@@ -102,13 +102,13 @@ class PkaInspector(tk.Frame):
         tools.grid(sticky="ew")
         for text, command in (("−", lambda: self.zoom_by(1 / 1.25)), ("+", lambda: self.zoom_by(1.25)),
                               ("Fit", self.reset_view)):
-            tk.Button(tools, text=text, command=command, relief=tk.FLAT, bg=CARD, fg=INK,
+            tk.Button(tools, text=text, command=command, relief=tk.FLAT, bd=0, highlightthickness=0, bg=CARD, fg=PURPLE,
                       font=UI_FONT, width=3).pack(side=tk.LEFT, padx=(0, 4))
         self.zoom_label = tk.Label(tools, text="100%", bg=BAR, fg=INK, font=UI_FONT, width=5)
         self.zoom_label.pack(side=tk.LEFT)
         tk.Label(tools, text="Scroll to zoom, drag to move", bg=BAR, fg=MUTED).pack(side=tk.LEFT, padx=6)
         tk.Checkbutton(tools, text="Legend", variable=self.legend_on, command=self.show_legend,
-                       bg=BAR, fg=INK, activebackground=BAR).pack(side=tk.RIGHT)
+                       bg=BAR, fg=INK, activebackground=BAR, highlightthickness=0).pack(side=tk.RIGHT)
 
         self.canvas = tk.Canvas(body, bg="white", height=420, width=50, highlightthickness=1,
                                 highlightbackground=EDGE, cursor="fleur")
@@ -132,9 +132,9 @@ class PkaInspector(tk.Frame):
         self.build_legend()
 
         self.equilibrium = tk.Label(body, bg=CARD, fg=PURPLE, justify=tk.LEFT, anchor="w",
-                                    font=("Helvetica", 11, "bold"), padx=8, pady=6)
+                                    font=font(11, "bold"), padx=8, pady=6)
         self.equilibrium.grid(sticky="ew")
-        self.info = tk.Label(body, bg="#fff8e1", fg=INK, justify=tk.LEFT, anchor="w",
+        self.info = tk.Label(body, bg=NOTE, fg=INK, justify=tk.LEFT, anchor="w",
                              font=UI_FONT, padx=8, pady=6)
         self.info.grid(sticky="ew", pady=4)
         self.flags = tk.Label(body, bg="white", fg=ACID, justify=tk.LEFT, anchor="w", font=UI_FONT)
@@ -391,7 +391,7 @@ class PkaInspector(tk.Frame):
         self.redraw()
 
     def font(self, points):
-        return ("Helvetica", max(7, round(points * self.size)), "bold")
+        return font(max(7, round(points * self.size)), "bold")
 
     def labels(self):
         try:
@@ -425,7 +425,7 @@ class PkaInspector(tk.Frame):
         labels = self.labels()
         if self.selected:
             x, y = p[self.selected[1]]
-            c.create_oval(x - 14 * k, y - 14 * k, x + 14 * k, y + 14 * k, fill="#ffe2a8", outline="")
+            c.create_oval(x - 14 * k, y - 14 * k, x + 14 * k, y + 14 * k, fill=HALO, outline="")
         for u, v, order in self.model.bonds:
             (x1, y1), (x2, y2) = p[u], p[v]
             length = math.hypot(x2 - x1, y2 - y1) or 1
@@ -496,7 +496,7 @@ class PkaInspector(tk.Frame):
                     tie = " (tie)" if self.mode != "eq" and self.tied(m) else ""
                     title, color = f"{title} · {word}{tie}", edge
             c.create_text((left + right) / 2, top - 8, text=title, fill=color,
-                          font=("Helvetica", 10, "bold"), tags="slot")
+                          font=font(10, "bold"), tags="slot")
 
     def draw_ring(self, p, site, width):
         x, y = p[site.atom]

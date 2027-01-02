@@ -4,13 +4,14 @@ from tkinter import ttk
 
 from engines import calc_engine as ce
 from ui.panels.widgets import Segmented
-from ui.theme import BAR, CARD, EDGE, HOVER, INK, PURPLE, UI_FONT
+from ui.theme import (ACTIVE, BAR, CARD, EDGE, ERROR, ERROR_BG, HOVER, INK, MUTED, PURPLE, UI_FONT, WHITE,
+                      apply_theme, font)
 
-BAD, BAD_BG, WHITE = "#d11f1f", "#ffe3e3", "#ffffff"
+BAD, BAD_BG = ERROR, ERROR_BG
 
 
 def word(parent, text, bg, fg, size=13):
-    return tk.Label(parent, text=text, bg=bg, fg=fg, font=("Helvetica", size, "bold"))
+    return tk.Label(parent, text=text, bg=bg, fg=fg, font=font(size, "bold"))
 
 
 def render_tokens(parent, tokens, bg, leaf=None, slots=(), size=13):
@@ -63,10 +64,11 @@ class Work(tk.Frame):
 
     def __init__(self, parent):
         super().__init__(parent, bg=CARD, highlightthickness=1, highlightbackground=EDGE)
+        apply_theme(self)
         self.columnconfigure(0, weight=1)
         self.view = tk.Canvas(self, bg=CARD, highlightthickness=0, width=100, height=10)
         self.view.grid(row=0, column=0, sticky="ew")
-        self.bar = tk.Scrollbar(self, orient=tk.HORIZONTAL, command=self.view.xview)
+        self.bar = ttk.Scrollbar(self, orient=tk.HORIZONTAL, command=self.view.xview)
         self.view.config(xscrollcommand=self.bar.set)
         self.body = tk.Frame(self.view, bg=CARD, padx=10, pady=6)
         self.view.create_window(0, 0, window=self.body, anchor="nw")
@@ -94,7 +96,7 @@ class Work(tk.Frame):
             else:
                 head = kind == "head"
                 tk.Label(self.body, text=value, bg=CARD, fg=PURPLE if head else INK, justify=tk.LEFT,
-                         font=("Helvetica", 11, "bold") if head else UI_FONT, wraplength=440).pack(
+                         font=font(11, "bold") if head else UI_FONT, wraplength=440).pack(
                     anchor="w", padx=0 if head else 12, pady=(6, 0) if head else 0)
         self.text = "\n".join(v if k != "eq" else " ".join(v) for k, v in lines)
 
@@ -102,21 +104,22 @@ class Work(tk.Frame):
 class FractionCard(tk.Frame):
     def __init__(self, parent, formula="solution_prep"):
         super().__init__(parent, bg=WHITE)
+        apply_theme(self)
         self.columnconfigure(0, weight=1)
         self.header = tk.Frame(self, bg=CARD, pady=8)
         self.header.grid(sticky="ew")
         tk.Label(self, text="Click a box’s name to solve for it.", bg=WHITE,
-                 fg="#6b7280").grid(sticky="w", pady=4)
+                 fg=MUTED).grid(sticky="w", pady=4)
         self.presets = Segmented(self, command=self.use_preset, columns=5)
         self.presets.grid(sticky="ew", pady=(0, 4))
         self.stage = tk.Frame(self, bg=WHITE, highlightthickness=1, highlightbackground=EDGE,
-                              padx=10, pady=10)
+                              padx=12, pady=12)
         self.stage.grid(sticky="ew")
         self.message = tk.Label(self, bg=CARD, fg=INK, justify=tk.LEFT, anchor="w", font=UI_FONT,
                                 padx=10, pady=8)
-        self.message.grid(sticky="ew")
+        self.message.grid(sticky="ew", pady=(8, 0))
         self.work = Work(self)
-        self.work.grid(sticky="ew")
+        self.work.grid(sticky="ew", pady=(8, 0))
         self.work.grid_remove()
         self.bind("<Configure>", lambda e: self.fit(e.width))
         self.set_formula(formula)
@@ -159,7 +162,7 @@ class FractionCard(tk.Frame):
         for note in ce.constants_used(self.formula):
             tk.Label(self.header, text=note, bg=CARD, fg=INK, wraplength=480).pack()
         self.left = tk.Frame(self.stage, bg=WHITE)
-        self.equals = tk.Label(self.stage, text="=", bg=WHITE, fg=PURPLE, font=("Helvetica", 20, "bold"))
+        self.equals = tk.Label(self.stage, text="=", bg=WHITE, fg=PURPLE, font=font(20, "bold"))
         self.right = tk.Frame(self.stage, bg=WHITE)
         if wrapped:
             self.word(self.left, "ln(", WHITE, INK).pack(side=tk.LEFT)
@@ -181,15 +184,16 @@ class FractionCard(tk.Frame):
         symbol, units = self.slots[key]["symbol"], self.slots[key]["units"]
         solved = key == self.target
         frame = tk.Frame(parent, bg=WHITE)
-        name = tk.Button(frame, text=symbol, relief=tk.FLAT, bg=HOVER if solved else BAR, fg=INK,
-                         activebackground=HOVER, pady=0, padx=2)
+        name = tk.Button(frame, text=symbol, relief=tk.FLAT, bd=0, highlightthickness=0,
+                         bg=ACTIVE if solved else BAR, fg=PURPLE if solved else INK,
+                         activebackground=HOVER, pady=3, padx=4)
         if key in ce.targets(self.formula):
             name.config(command=lambda: self.set_target(key), cursor="hand2")
         name.pack(fill=tk.X)
         shown = tk.StringVar(self) if solved else self.text[key]
         box = tk.Entry(frame, textvariable=shown, width=10 if solved else 7, justify=tk.CENTER, font=UI_FONT, relief=tk.FLAT,
-                       highlightthickness=2, highlightbackground=PURPLE if solved else EDGE,
-                       highlightcolor=PURPLE, readonlybackground=HOVER)
+                       highlightthickness=1, highlightbackground=PURPLE if solved else EDGE,
+                       fg=INK, highlightcolor=PURPLE, readonlybackground=CARD)
         if solved:
             box.config(state="readonly")
             box.output = shown
@@ -201,7 +205,7 @@ class FractionCard(tk.Frame):
             ttk.Combobox(frame, textvariable=self.unit[key], values=list(units), state="readonly",
                          width=6).pack()
         else:
-            tk.Label(frame, text=next(iter(units)) or " ", bg=WHITE, fg="#6b7280").pack()
+            tk.Label(frame, text=next(iter(units)) or " ", bg=WHITE, fg=MUTED).pack()
         self.boxes[key] = box
         self.copies.setdefault(key, []).append(box)
         return frame
@@ -270,10 +274,10 @@ class SolubilityCard(FractionCard):
         super().__init__(parent, ce.ksp_card(salt))
         for widget in self.grid_slaves():
             widget.grid_configure(row=int(widget.grid_info()["row"]) + 1)
-        row = tk.Frame(self, bg="#ffffff")
+        row = tk.Frame(self, bg=WHITE)
         row.grid(row=0, sticky="w", pady=4)
-        tk.Label(row, text="Salt formula", bg="#ffffff", fg=INK).pack(side=tk.LEFT)
-        self.salt = tk.Entry(row, font=UI_FONT, width=12, relief=tk.FLAT, highlightthickness=2,
+        tk.Label(row, text="Salt formula", bg=WHITE, fg=INK).pack(side=tk.LEFT)
+        self.salt = tk.Entry(row, font=UI_FONT, width=12, relief=tk.FLAT, bd=4, fg=INK, highlightthickness=1,
                              highlightbackground=EDGE, highlightcolor=PURPLE)
         self.salt.insert(0, salt)
         self.salt.pack(side=tk.LEFT, padx=6)

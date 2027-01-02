@@ -10,7 +10,9 @@ import webbrowser
 import zlib
 from tkinter import ttk
 
-PURPLE, GOLD, CARD, DARK = "#4b2e83", "#e8d3a2", "#f5f2fb", "#2a1a4a"
+from ui.theme import (CARD, EDGE, GOLD, INK, LINK, MUTED, PURPLE, SERIF, UI_FONT, WHITE, apply_theme,
+                      font, hairline)
+
 SERIES = {"Alkali metals": "#f2d08f", "Alkaline earth metals": "#f1ea8c",
           "Lanthanoids": "#ddd59c", "Actinoids": "#efb6cb", "Transition metals": "#f4bba8",
           "Post-transition metals": "#b4dbe5", "Metalloids": "#a9d6c0",
@@ -81,6 +83,7 @@ def position(el):
 class PeriodicPanel(tk.Frame):
     def __init__(self, parent, on_use):
         super().__init__(parent, bg=CARD)
+        apply_theme(self)
         self.on_use = on_use
         self.data = load_elements()
         self.current = self.data[5]
@@ -90,41 +93,63 @@ class PeriodicPanel(tk.Frame):
         self.color_by = tk.StringVar(self, "Category")
         self.search = tk.StringVar(self)
 
-        left = tk.Frame(self, bg=CARD, width=330)
-        left.pack(side=tk.LEFT, fill=tk.Y, padx=3, pady=3)
+        left = tk.Frame(self, bg=CARD, width=380)  # fits the longest value of every element
+        left.pack(side=tk.LEFT, fill=tk.Y, padx=(8, 4), pady=6)
         left.pack_propagate(False)
         self.tile = tk.Canvas(left, height=112, width=200, bg=CARD, highlightthickness=0)
         self.tile.pack()
         actions = tk.Frame(left, bg=CARD)
         actions.pack(side=tk.BOTTOM, fill=tk.X)
-        tk.Button(actions, text="Draw with this element", fg=PURPLE,
-                  command=lambda: self.on_use(self.current["symbol"])).pack(fill=tk.X)
+        ttk.Button(actions, text="Draw with this element", style="Primary.TButton", takefocus=False,
+                   command=lambda: self.on_use(self.current["symbol"])).pack(fill=tk.X, pady=(6, 0))
         self.build_sidebar(left)
 
         right = tk.Frame(self, bg=CARD)
         right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         top = tk.Frame(right, bg=CARD)
-        top.pack(fill=tk.X, pady=2)
-        tk.Label(top, text="Search", bg=CARD).pack(side=tk.LEFT)
-        tk.Entry(top, textvariable=self.search, width=28).pack(side=tk.LEFT, padx=3)
-        tk.OptionMenu(top, self.color_by, *HEAT,
-                      command=lambda _v: self.draw()).pack(side=tk.LEFT)
+        top.pack(fill=tk.X, pady=(6, 4), padx=(4, 8))
+
+        find, heat = tk.Frame(top, bg=CARD), tk.Frame(top, bg=CARD)
+        find.grid(row=0, column=0, sticky="w")
+        top.columnconfigure(1, weight=1)
+
+        def arrange(e):
+            """The temperature controls share the row when they fit, or else go underneath."""
+            roomy = e.width > find.winfo_reqwidth() + heat.winfo_reqwidth() + 80
+            heat.grid(row=0 if roomy else 1, column=1 if roomy else 0, columnspan=1 if roomy else 2,
+                      sticky="ew", pady=0 if roomy else (4, 0))
+
+        top.bind("<Configure>", arrange)
+
+        def word(parent, text, side, **space):
+            tk.Label(parent, text=text, bg=CARD, fg=MUTED, font=font(9)).pack(side=side, **space)
+
+        word(find, "Search", tk.LEFT)
+        box_look = dict(font=UI_FONT, relief=tk.FLAT, bd=3, bg=WHITE, fg=INK, highlightthickness=1,
+                        highlightbackground=EDGE, highlightcolor=PURPLE)
+        tk.Entry(find, textvariable=self.search, width=14, **box_look).pack(side=tk.LEFT, padx=(6, 12))
+        word(find, "Colour by", tk.LEFT)
+        scheme = ttk.Combobox(find, textvariable=self.color_by, values=list(HEAT), state="readonly", width=17)
+        scheme.pack(side=tk.LEFT, padx=(6, 12))
+        scheme.bind("<<ComboboxSelected>>", lambda _e: (scheme.selection_clear(), self.draw()))
         self.units = {}
         for unit in ("K", "°F", "°C"):
-            tk.Label(top, text=unit, bg=CARD).pack(side=tk.RIGHT, padx=(2, 6))
-            entry = tk.Entry(top, width=6, justify=tk.RIGHT)
+            word(heat, unit, tk.RIGHT, padx=(3, 8 if unit != "K" else 0))
+            entry = tk.Entry(heat, width=5, justify=tk.RIGHT, **box_look)
             entry.pack(side=tk.RIGHT)
             entry.bind("<Return>", lambda _e, u=unit: self.typed(u))
             self.units[unit] = entry
-        tk.Button(top, text="+", command=lambda: self.set_temp(self.temp.get() + 25)).pack(side=tk.RIGHT)
-        tk.Scale(top, from_=0, to=6000, orient=tk.HORIZONTAL, variable=self.temp,
-                 showvalue=False, bg=CARD, troughcolor=GOLD,
-                 command=lambda _v: self.set_temp(self.temp.get())).pack(
+        ttk.Button(heat, text="+", width=2, style="Small.TButton", takefocus=False,
+                   command=lambda: self.set_temp(self.temp.get() + 25)).pack(side=tk.RIGHT, padx=(6, 12))
+        ttk.Scale(heat, from_=0, to=6000, orient=tk.HORIZONTAL, variable=self.temp,
+                  command=lambda v: self.set_temp(round(float(v)))).pack(
             side=tk.RIGHT, fill=tk.X, expand=True)
-        tk.Button(top, text="−", command=lambda: self.set_temp(self.temp.get() - 25)).pack(side=tk.RIGHT)
-        self.canvas = tk.Canvas(right, bg="white", highlightthickness=1,
-                                highlightbackground=PURPLE, height=50, width=50)
-        self.canvas.pack(fill=tk.BOTH, expand=True, pady=(0, 3), padx=(0, 3))
+        ttk.Button(heat, text="−", width=2, style="Small.TButton", takefocus=False,
+                   command=lambda: self.set_temp(self.temp.get() - 25)).pack(side=tk.RIGHT, padx=(6, 6))
+        word(heat, "Temp", tk.RIGHT)
+        self.canvas = tk.Canvas(right, bg="white", highlightthickness=1, highlightbackground=EDGE,
+                                highlightcolor=EDGE, height=50, width=50)
+        self.canvas.pack(fill=tk.BOTH, expand=True, pady=(0, 6), padx=(4, 8))
         self.canvas.bind("<Configure>", lambda _e: self.draw())
         self.search.trace_add("write", lambda *_: self.draw())
         self.set_temp(273.15)
@@ -169,12 +194,12 @@ class PeriodicPanel(tk.Frame):
         values = [e[key] for e in self.data if key and e[key] is not None]
         low, high = (min(values), max(values)) if values else (0, 1)
         query = self.search.get().strip().lower()
-        number = ("Helvetica", max(9, int(size * 0.25)), "bold")
+        number = font(-max(10, int(size * 0.26)), "bold")
         for group in range(1, 19):
-            c.create_text(size * (group + 0.05), size * 0.32, text=str(group), fill=PURPLE,
+            c.create_text(size * (group + 0.05), size * 0.32, text=str(group), fill=MUTED,
                           font=number)
         for period in range(1, 8):
-            c.create_text(size * 0.27, size * (period + 0.1), text=str(period), fill=PURPLE,
+            c.create_text(size * 0.27, size * (period + 0.1), text=str(period), fill=MUTED,
                           font=number)
 
         def cell(el, row, col, prefix=""):
@@ -193,14 +218,14 @@ class PeriodicPanel(tk.Frame):
             tag = f"{prefix}z{el['z']}"
             picked = el is self.current
             c.create_rectangle(x, y, x + size - 1, y + size - 1, fill=fill, tags=tag,
-                               outline=PURPLE if picked else "#b9b0cc", width=3 if picked else 1)
+                               outline=PURPLE if picked else WHITE, width=2 if picked else 1)
 
             def write(dy, text, scale, weight="normal", color="#111111"):
                 c.create_text(x + size / 2, y + size * dy, text=text, tags=tag, fill=color,
-                              font=("Helvetica", -max(7, int(size * scale)), weight))
+                              font=font(-max(7, int(size * scale)), weight))
 
             c.create_text(x + 3, y + 1, text=el["z"], anchor="nw", tags=tag,
-                          font=("Helvetica", -max(8, int(size * 0.2))))
+                          font=font(-max(8, int(size * 0.2))))
             write(0.4, el["symbol"], 0.36, "bold", self.state(el)[1])
             name_scale = min(0.17, 1.5 / len(el["name"]))  # long names shrink to fit
             write(0.67, el["name"], name_scale)
@@ -219,7 +244,7 @@ class PeriodicPanel(tk.Frame):
                 cell(el, row, col)
         self.draw_legend(size, size)
         if key:
-            c.create_text(size * 9, size * 7.75, font=("Helvetica", 10, "bold"), fill=PURPLE,
+            c.create_text(size * 9, size * 7.75, font=font(10, "bold"), fill=PURPLE,
                           text=f"Showing: {label} {UNITS[label]}")
 
         # the lanthanoid and actinoid rows open from the two empty squares
@@ -227,15 +252,15 @@ class PeriodicPanel(tk.Frame):
             x, y = size * 2.55, size * (5.6 + k)
             tag = f"open{k}"
             c.create_rectangle(x, y, x + size - 1, y + size - 1, fill=SERIES[name], tags=tag,
-                               outline=PURPLE, width=3 if self.expanded == k else 1)
+                               outline=PURPLE, width=2 if self.expanded == k else 1)
             c.create_text(x + size / 2, y + size / 2, text=f"{text}\n{'▲' if self.expanded == k else '▼'}",
-                          justify=tk.CENTER, tags=tag, font=("Helvetica", -max(8, int(size * 0.21)), "bold"))
+                          justify=tk.CENTER, tags=tag, font=font(-max(8, int(size * 0.21)), "bold"))
             c.tag_bind(tag, "<Button-1>", lambda _e, k=k: self.expand(k))
         if self.expanded is not None:
             row = 4.55 + self.expanded  # floats just above the square that opened it
             left, top = size * 3.45, size * (row - 0.4)
             c.create_rectangle(left, top, left + size * 15 + 6, top + size + 6, fill="white",
-                               outline=PURPLE, width=3)
+                               outline=PURPLE, width=2)
             for n, z in enumerate(inner[self.expanded]):
                 cell(self.data[z - 1], row + 3 / size, 3.9 + n + 3 / size, "pop")
 
@@ -246,23 +271,24 @@ class PeriodicPanel(tk.Frame):
     def draw_legend(self, cw, ch):
         c = self.canvas
         px = max(8, int(min(cw, ch) * 0.19))  # pixel font sizes, so text never outgrows its box
-        small = ("Helvetica", -px)
-        bold = ("Helvetica", -(px + 1), "bold")
+        small = font(-px)
+        bold = font(-(px + 1), "bold")
 
         def box(col, row, tall, name, label, vertical=True):
             x, y = cw * (col - 0.4), ch * (row - 0.4)
             wide = cw * 0.9
             tag = "cat" + name.replace(" ", "_")
-            c.create_rectangle(x, y, x + wide, y + ch * tall, fill=SERIES[name], outline=PURPLE,
-                               width=3 if self.focus_series == name else 1, tags=tag)
+            c.create_rectangle(x, y, x + wide, y + ch * tall, fill=SERIES[name],
+                               outline=PURPLE if self.focus_series == name else WHITE,
+                               width=2 if self.focus_series == name else 1, tags=tag)
             c.create_text(x + wide / 2, y + ch * tall / 2, text=label, angle=90 if vertical else 0,
                           font=small, justify=tk.CENTER, tags=tag)
             c.tag_bind(tag, "<Button-1>", lambda _e: self.focus_on(name))
 
         for col, wide, text in ((5, 5, "Metals"), (11, 2, "Nonmetals")):
             x, y, end = cw * (col - 0.4), ch * 0.8, cw * (col - 0.5 + wide) - 2
-            c.create_line(x, y + ch * 0.25, x, y, end, y, end, y + ch * 0.25, fill=PURPLE, width=2)
-            c.create_text((x + end) / 2, y + ch * 0.15, text=text, font=bold, fill=DARK)
+            c.create_line(x, y + ch * 0.25, x, y, end, y, end, y + ch * 0.25, fill=EDGE, width=1)
+            c.create_text((x + end) / 2, y + ch * 0.15, text=text, font=bold, fill=MUTED)
         box(5, 1.55, 1.9, "Alkali metals", "Alkali\nmetals")
         box(6, 1.55, 1.9, "Alkaline earth metals", "Alkaline\nearth metals")
         box(7, 1.55, 0.9, "Lanthanoids", "Lantha-\nnoids", False)
@@ -293,7 +319,7 @@ class PeriodicPanel(tk.Frame):
     # ---------- sidebar ----------
     def build_sidebar(self, parent):
         view = tk.Canvas(parent, bg="white", highlightthickness=0, height=50, width=50)
-        bar = tk.Scrollbar(parent, command=view.yview)
+        bar = ttk.Scrollbar(parent, orient=tk.VERTICAL, command=view.yview)
         view.config(yscrollcommand=bar.set)
         bar.pack(side=tk.RIGHT, fill=tk.Y)
         view.pack(fill=tk.BOTH, expand=True)
@@ -310,58 +336,63 @@ class PeriodicPanel(tk.Frame):
         parent.bind("<Leave>", lambda _e: [view.unbind_all(n) for n in events])
 
         def row(label):
-            shade = "#efeaf8" if len(body.winfo_children()) % 2 else "white"
-            frame = tk.Frame(body, bg=shade, padx=5, pady=3)
+            shade = CARD if len(body.winfo_children()) % 2 else WHITE
+            frame = tk.Frame(body, bg=shade, padx=5, pady=4)
             frame.pack(fill=tk.X)
-            tk.Label(frame, text=label, bg=shade, fg=PURPLE,
-                     font=("Helvetica", 10, "bold")).pack(side=tk.LEFT)
+            # columns: name, type, value (right-aligned), unit; the last is the same width in every row
+            frame.columnconfigure(2, weight=1)
+            frame.columnconfigure(3, minsize=74)
+            tk.Label(frame, text=label, bg=shade, fg=MUTED, font=font(9)).grid(row=0, column=0, sticky="w")
             return frame, shade
 
-        def drop(frame, values, side, width):
+        def drop(frame, values, column, width):
             box = ttk.Combobox(frame, values=list(values), state="readonly", width=width)
             box.current(0)
-            box.pack(side=side, padx=3)
+            box.grid(row=0, column=column, sticky="ew" if column == 3 else "w", padx=(6, 0))
             box.bind("<<ComboboxSelected>>", lambda _e: self.show())
             box.unbind_class("TCombobox", "<MouseWheel>")  # scrolling must not change it
             return box
 
-        def value(frame, shade):
-            label = tk.Label(frame, bg=shade, fg=DARK)
-            label.pack(side=tk.RIGHT)
+        def value(frame, shade, span=1):
+            label = tk.Label(frame, bg=shade, fg=INK, font=UI_FONT, padx=0)
+            label.grid(row=0, column=2, columnspan=span, sticky="e", padx=(6, 0))
             return label
 
-        self.series_value = value(*row("Series"))
+        self.series_value = value(*row("Series"), span=2)
         frame, shade = row("Write-up")
-        tk.Label(frame, text="Wikipedia", bg=shade, fg="#777777").pack(side=tk.RIGHT)
-        self.link = tk.Label(frame, bg=shade, fg="#1d4ed8", cursor="hand2",
-                             font=("Helvetica", 10, "underline"))
-        self.link.pack(side=tk.RIGHT, padx=4)
+        tk.Label(frame, text="Wikipedia", bg=shade, fg=MUTED, font=font(9)).grid(row=0, column=3, sticky="e")
+        self.link = tk.Label(frame, bg=shade, fg=LINK, cursor="hand2", font=font(10, "underline"))
+        self.link.grid(row=0, column=2, sticky="e")
         self.link.bind("<Button-1>", lambda _e: self.open_article())
 
         frame, shade = row("State at")
-        self.state_value = value(frame, shade)
-        self.state_temp = tk.Entry(frame, width=7, justify=tk.RIGHT)
-        self.state_temp.pack(side=tk.LEFT, padx=3)
-        self.state_unit = drop(frame, TEMP, tk.LEFT, 3)
+        self.state_value = value(frame, shade, span=2)
+        typed = tk.Frame(frame, bg=shade)
+        typed.grid(row=0, column=1, sticky="w")
+        self.state_temp = tk.Entry(typed, width=6, justify=tk.RIGHT, font=UI_FONT, relief=tk.FLAT, bd=3,
+                                   bg=WHITE, fg=INK, highlightthickness=1, highlightbackground=EDGE,
+                                   highlightcolor=PURPLE)
+        self.state_temp.grid(row=0, column=0, padx=(6, 0))
+        self.state_unit = drop(typed, TEMP, 1, 3)
         self.state_temp.bind("<Return>", lambda _e: self.typed_state())
 
         self.fields = []
         for name, kinds in ROWS.items():
             frame, shade = row(name)
             first = next(iter(kinds))
-            kind = drop(frame, kinds, tk.LEFT, max(map(len, kinds))) if first else None
+            kind = drop(frame, kinds, 1, max(map(len, kinds)) - 1) if first else None
             units = list(next(iter(kinds.values()))[1])
-            unit = drop(frame, units, tk.RIGHT, 6) if units != [""] else None
+            unit = drop(frame, units, 3, 6) if units != [""] else None
             label = value(frame, shade)
             self.fields.append((kinds, kind, unit, label))
             if kind:  # a new type brings its own units
                 kind.bind("<<ComboboxSelected>>", lambda _e, f=self.fields[-1]: self.new_type(f))
 
-        self.isotope_link = tk.Label(body, bg="white", fg="#1d4ed8", cursor="hand2", anchor="w",
-                                     padx=5, pady=4, font=("Helvetica", 10, "underline"))
+        self.isotope_link = tk.Label(body, bg="white", fg=LINK, cursor="hand2", anchor="w",
+                                     padx=5, pady=6, font=font(10, "underline"))
         self.isotope_link.pack(fill=tk.X)
-        self.isotope_list = tk.Label(body, bg="white", fg=DARK, justify=tk.LEFT, anchor="w",
-                                     padx=14)
+        self.isotope_list = tk.Label(body, bg="white", fg=INK, justify=tk.LEFT, anchor="w",
+                                     padx=18)
         self.isotopes_open = False
         self.isotope_link.bind("<Button-1>", lambda _e: self.toggle_isotopes())
 
@@ -388,14 +419,14 @@ class PeriodicPanel(tk.Frame):
         el = self.current
         tile = self.tile
         tile.delete("all")
-        tile.create_rectangle(8, 3, 192, 109, fill=SERIES[el["series"]], outline=PURPLE, width=2)
-        tile.create_text(18, 8, text=el["z"], anchor="nw", font=("Helvetica", 14))
-        tile.create_text(18, 28, text=el["symbol"], anchor="nw", font=("Helvetica", 30, "bold"),
+        tile.create_rectangle(8, 3, 192, 109, fill=SERIES[el["series"]], outline="")
+        tile.create_text(18, 8, text=el["z"], anchor="nw", font=font(14))
+        tile.create_text(18, 28, text=el["symbol"], anchor="nw", font=font(30, "bold"),
                          fill=self.state(el)[1])
-        tile.create_text(18, 72, text=el["name"], anchor="nw", font=("Helvetica", 12, "bold"))
-        tile.create_text(18, 90, text=f"{el['weight']:.6g}", anchor="nw", font=("Helvetica", 10))
+        tile.create_text(18, 72, text=el["name"], anchor="nw", font=font(12, "bold"))
+        tile.create_text(18, 90, text=f"{el['weight']:.6g}", anchor="nw", font=font(10))
         for k, count in enumerate(el["shells"]):
-            tile.create_text(183, 13 + 14 * k, text=count, anchor="e", font=("Helvetica", 10))
+            tile.create_text(183, 13 + 14 * k, text=count, anchor="e", font=font(10))
 
         self.series_value.config(text=el["series"])
         self.link.config(text=el["name"])
@@ -436,7 +467,7 @@ class PeriodicPanel(tk.Frame):
         name = self.current["name"]
         title = f"{name} (element)" if name == "Mercury" else name
         page = "https://en.wikipedia.org/wiki/" + urllib.parse.quote(title.replace(" ", "_"))
-        card = tk.Frame(root, bg="white", highlightthickness=5, highlightbackground=PURPLE,
+        card = tk.Frame(root, bg="white", highlightthickness=1, highlightbackground=PURPLE,
                         highlightcolor=PURPLE)
         card.place(relx=0.5, rely=0.5, relwidth=0.66, relheight=0.8, anchor="center")
         card.lift()
@@ -456,19 +487,24 @@ class PeriodicPanel(tk.Frame):
         root.bind("<Escape>", lambda _e: card.winfo_exists() and close())
         card.update()
         card.grab_set()
+        tk.Frame(card, bg=PURPLE, height=3).pack(fill=tk.X)
         head = tk.Frame(card, bg="white")
-        head.pack(fill=tk.X, padx=10, pady=4)
-        tk.Label(head, text=name, bg="white", fg=DARK, font=("Georgia", 20)).pack(side=tk.LEFT)
-        tk.Button(head, text="✕", command=close, font=("Helvetica", 13)).pack(side=tk.RIGHT)
-        tk.Button(head, text="Open in browser",
-                  command=lambda: webbrowser.open(page)).pack(side=tk.RIGHT, padx=8)
-        scroll = tk.Scrollbar(card)
+        head.pack(fill=tk.X, padx=20, pady=(12, 10))
+        tk.Label(head, text=name, bg="white", fg=INK, font=font(20, family=SERIF)).pack(side=tk.LEFT)
+        tk.Label(head, text="from Wikipedia", bg="white", fg=MUTED, font=font(9)).pack(
+            side=tk.LEFT, padx=10, pady=(8, 0))
+        ttk.Button(head, text="✕", width=2, style="Small.TButton", takefocus=False,
+                   command=close).pack(side=tk.RIGHT, fill=tk.Y)
+        ttk.Button(head, text="Open in browser", takefocus=False,
+                   command=lambda: webbrowser.open(page)).pack(side=tk.RIGHT, padx=8)
+        hairline(card, GOLD).pack(fill=tk.X, padx=20)
+        scroll = ttk.Scrollbar(card, orient=tk.VERTICAL)
         scroll.pack(side=tk.RIGHT, fill=tk.Y)
-        text = tk.Text(card, wrap="word", bg="white", fg="#111111", relief=tk.FLAT, padx=14,
-                       font=("Helvetica", 11), spacing3=7, yscrollcommand=scroll.set)
+        text = tk.Text(card, wrap="word", bg="white", fg=INK, relief=tk.FLAT, padx=22, pady=12,
+                       font=font(11), spacing2=3, spacing3=9, highlightthickness=0, yscrollcommand=scroll.set)
         text.pack(fill=tk.BOTH, expand=True)
         scroll.config(command=text.yview)
-        text.tag_configure("head", font=("Georgia", 15), foreground=PURPLE)
+        text.tag_configure("head", font=font(15, family=SERIF), foreground=PURPLE, spacing1=10)
         text.insert(tk.END, "Loading article…")
         result = {}
 
@@ -493,11 +529,20 @@ class PeriodicPanel(tk.Frame):
                 result["error"] = str(exc)
             result["done"] = True
 
+        timer = []
+
+        def stop(e):  # closing the popup, or the whole app, must not leave poll() scheduled
+            if e.widget is card and timer:
+                card.after_cancel(timer.pop())
+
+        card.bind("<Destroy>", stop)
+
         def poll():
+            timer.clear()
             if not card.winfo_exists():
                 return
             if not result.get("done"):
-                self.after(100, poll)
+                timer.append(card.after(100, poll))
                 return
             text.delete("1.0", tk.END)
             if "error" in result:

@@ -1,5 +1,6 @@
 """Acids and bases panel: pH and buffer calculators plus the titration curve."""
 import tkinter as tk
+from tkinter import ttk
 
 from engines import calc_engine as ce
 from engines import phpka
@@ -8,7 +9,6 @@ from ui.panels.pka_inspector import PkaInspector
 from ui.panels.chem_calculators import (CALCULATORS, CARDS, CONC, VOL, ChemCalculatorsPanel, F, Form,
                                        g)
 from ui.panels.titration import TitrationView
-from ui.theme import BAR, HOVER, INK
 
 
 def hh(pk, ion, top, bottom):
@@ -137,7 +137,7 @@ class AcidBasePanel(ChemCalculatorsPanel):
         self.rowconfigure(2, weight=1)
         for old in self.tabs.values():
             old.grid_remove()
-        bar = tk.Frame(self, bg=BG, padx=8, pady=4)
+        bar = tk.Frame(self, bg=BG, padx=12, pady=8)
         bar.grid(row=1, column=0, columnspan=2, sticky="ew")
         self.tab = tk.StringVar(self, self.category.get())
         entries = [(name, name, lambda n=name: self.open_calculators(n)) for name in self.catalog] + [
@@ -147,9 +147,8 @@ class AcidBasePanel(ChemCalculatorsPanel):
             ("titration", "Titration curve", self.toggle_titration)]
         self.tabs = {}
         for column, (key, text, command) in enumerate(entries):
-            button = tk.Radiobutton(bar, text=text, value=key, variable=self.tab, command=command,
-                                    indicatoron=False, relief=tk.FLAT, bg=BAR, fg=INK,
-                                    selectcolor=HOVER, activebackground=HOVER, pady=4)
+            button = ttk.Radiobutton(bar, text=text, value=key, variable=self.tab, command=command,
+                                     style="Tab.Toolbutton", takefocus=False)
             button.grid(row=0, column=column, sticky="ew", padx=1)
             bar.columnconfigure(column, weight=1)
             self.tabs[key] = button

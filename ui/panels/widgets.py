@@ -1,13 +1,13 @@
 """Small display widgets for the calculator panels."""
 import tkinter as tk
 
-from ui.theme import BAR, HOVER, INK
+from ui.theme import ACTIVE, BAR, HOVER, INK, WHITE, font
 
 
 class FractionEq(tk.Frame):
     """Shows an equation, drawing each "a ÷ b" side as a stacked fraction."""
 
-    def __init__(self, parent, bg, fg, font=("Helvetica", 15, "bold")):
+    def __init__(self, parent, bg, fg, font=font(14, "bold")):
         super().__init__(parent, bg=bg, pady=8)
         self.style = dict(bg=bg, fg=fg, font=font)
 
@@ -35,7 +35,7 @@ class Segmented(tk.Frame):
     """A row of toggle buttons used in place of a short dropdown."""
 
     def __init__(self, parent, values=(), command=None, columns=3):
-        super().__init__(parent, bg="#ffffff")
+        super().__init__(parent, bg=WHITE)
         self.command, self.columns = command, columns
         self.choice = tk.StringVar(self)
         self.values = []
@@ -47,8 +47,9 @@ class Segmented(tk.Frame):
         self.values = list(values)
         for i, value in enumerate(self.values):
             tk.Radiobutton(self, text=value, value=value, variable=self.choice, command=self.command,
-                           indicatoron=False, relief=tk.FLAT, bg=BAR, fg=INK, selectcolor=HOVER,
-                           activebackground=HOVER, padx=8, pady=3).grid(
+                           indicatoron=False, relief=tk.FLAT, offrelief=tk.FLAT, bd=0,
+                           highlightthickness=0, bg=BAR, fg=INK, selectcolor=ACTIVE,
+                           activebackground=HOVER, padx=8, pady=4).grid(
                 row=i // self.columns, column=i % self.columns, sticky="ew", padx=1, pady=1)
         for column in range(min(self.columns, len(self.values))):
             self.columnconfigure(column, weight=1)

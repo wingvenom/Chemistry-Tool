@@ -4,7 +4,8 @@ from tkinter import ttk
 
 from engines import phpka
 from ui.panels.widgets import Debounce
-from ui.theme import CARD, EDGE, GOLD, PURPLE, UI_FONT
+from ui.theme import (CARD, EDGE, ERROR, ERROR_BG, GOLD, INK, MUTED, NOTE, PURPLE, UI_FONT, WHITE, apply_theme,
+                      font)
 
 # name: (analyte kind, analyte pKs, titrant kind, titrant pKs); () means strong
 TYPES = {
@@ -22,35 +23,37 @@ TYPES = {
 
 class TitrationView(tk.Frame):
     def __init__(self, parent):
-        super().__init__(parent, bg="white", padx=12, pady=6)
+        super().__init__(parent, bg="white", padx=14, pady=8)
+        apply_theme(self)
         self.curve = None
         self.live = Debounce(self, lambda: self.plot(strict=False))
         self.columnconfigure(1, weight=1)
         self.rowconfigure(8, weight=1)
         self.type = ttk.Combobox(self, values=list(TYPES), state="readonly", font=UI_FONT)
-        self.type.grid(row=0, column=0, columnspan=2, sticky="ew")
+        self.type.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 6))
         self.type.bind("<<ComboboxSelected>>", lambda _e: self.load())
         labels = {"ca": "Analyte concentration (M)", "va": "Analyte volume (mL)",
                   "ct": "Titrant concentration (M)", "pa": "Analyte pK value(s)", "pt": "Titrant pK"}
         self.entries, self.labels = {}, {}
         for row, (key, text) in enumerate(labels.items(), 1):
-            self.labels[key] = tk.Label(self, text=text, bg="white", anchor="w")
+            self.labels[key] = tk.Label(self, text=text, bg="white", fg=INK, anchor="w")
             self.labels[key].grid(row=row, column=0, sticky="w")
-            e = tk.Entry(self, font=UI_FONT, width=10, relief=tk.FLAT, highlightthickness=2,
+            e = tk.Entry(self, font=UI_FONT, width=10, relief=tk.FLAT, bd=4, fg=INK, highlightthickness=1,
                          highlightbackground=EDGE, highlightcolor=PURPLE)
-            e.grid(row=row, column=1, sticky="ew", padx=(8, 0), pady=1)
+            e.grid(row=row, column=1, sticky="ew", padx=(8, 0), pady=2)
             e.var = tk.StringVar(e)
             e.config(textvariable=e.var)
             e.var.trace_add("write", self.live)
             e.bind("<Return>", lambda _e: self.plot())
             self.entries[key] = e
-        self.canvas = tk.Canvas(self, bg=CARD, height=260, width=50, highlightthickness=0)
-        self.canvas.grid(row=8, column=0, columnspan=2, sticky="nsew")
+        self.canvas = tk.Canvas(self, bg=CARD, height=260, width=50, highlightthickness=1,
+                                highlightbackground=EDGE, highlightcolor=EDGE)
+        self.canvas.grid(row=8, column=0, columnspan=2, sticky="nsew", pady=(8, 0))
         self.canvas.bind("<Configure>", lambda _e: self.draw())
         self.canvas.bind("<Motion>", lambda e: self.hover(e.x))
         self.canvas.bind("<B1-Motion>", lambda e: self.hover(e.x))
-        self.info = tk.Label(self, bg="#fff8e1", justify=tk.LEFT, anchor="nw", height=6, padx=8, pady=4)
-        self.info.grid(row=9, column=0, columnspan=2, sticky="ew", pady=(4, 0))
+        self.info = tk.Label(self, bg=NOTE, fg=INK, justify=tk.LEFT, anchor="nw", height=6, padx=12, pady=8)
+        self.info.grid(row=9, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         self.info.bind("<Configure>", lambda e: self.info.config(wraplength=max(200, e.width - 20)))
         self.type.current(1)
         self.load()
@@ -84,7 +87,7 @@ class TitrationView(tk.Frame):
                 e.config(bg="white", highlightbackground=EDGE)
             except ValueError:
                 if strict or e.get().strip():
-                    e.config(bg="#ffe3e3", highlightbackground="#d11f1f")
+                    e.config(bg=ERROR_BG, highlightbackground=ERROR)
                 bad = True
         self.curve = None
         try:
@@ -93,9 +96,9 @@ class TitrationView(tk.Frame):
             self.analyte = phpka.Solution(kind, values["ca"][0], tuple(values.get("pa", ())))
             titrant = phpka.Solution(other, values["ct"][0], tuple(values.get("pt", ())))
             self.curve = phpka.titration_curve(self.analyte, titrant, values["va"][0])
-            self.info.config(text=self.summary(), fg="#1f2933")
+            self.info.config(text=self.summary(), fg=INK)
         except ValueError as exc:
-            self.info.config(text=f"⚠ {exc}", fg="#d11f1f")
+            self.info.config(text=f"⚠ {exc}", fg=ERROR)
         self.draw()
 
     def summary(self):
@@ -120,20 +123,21 @@ class TitrationView(tk.Frame):
         end = self.curve.volumes[-1]
         for ph in range(0, 15, 2):
             x, y = self.xy(0, ph)
-            c.create_line(x, y, self.xy(end, ph)[0], y, fill="#ddd6ee")
-            c.create_text(x - 8, y, text=ph, anchor="e")
+            c.create_line(x, y, self.xy(end, ph)[0], y, fill=EDGE)
+            c.create_text(x - 8, y, text=ph, anchor="e", fill=MUTED, font=font(9))
         for i in range(6):
             x, y = self.xy(end * i / 5, 0)
-            c.create_text(x, y + 10, text=f"{end * i / 5:.3g}")
-        c.create_text(c.winfo_width() / 2, c.winfo_height() - 6, text="Titrant added (mL)")
-        c.create_text(6, 8, text="pH", anchor="w")
+            c.create_text(x, y + 10, text=f"{end * i / 5:.3g}", fill=MUTED, font=font(9))
+        c.create_text(c.winfo_width() / 2, c.winfo_height() - 10, text="Titrant added (mL)", fill=MUTED,
+                      font=font(9))
+        c.create_text(8, 11, text="pH", anchor="w", fill=MUTED, font=font(9))
         c.create_line([k for v, p in zip(self.curve.volumes, self.curve.phs) for k in self.xy(v, p)],
                       fill=PURPLE, width=3)
-        for points, colour, name in ((self.curve.equivalence, "#d11f1f", "EP"), (self.curve.half, GOLD, "½")):
+        for points, colour, name in ((self.curve.equivalence, ERROR, "EP"), (self.curve.half, GOLD, "½")):
             for p in points:
                 x, y = self.xy(p.volume, p.ph)
                 c.create_oval(x - 5, y - 5, x + 5, y + 5, fill=colour, outline=PURPLE)
-                c.create_text(x + 8, y + 9, text=name, anchor="w")
+                c.create_text(x + 8, y + 9, text=name, anchor="w", fill=INK, font=font(9, "bold"))
 
     def hover(self, x):
         if not self.curve:
@@ -148,7 +152,7 @@ class TitrationView(tk.Frame):
         volume, ph = self.curve.volumes[i], self.curve.phs[i]
         self.canvas.delete("cursor")
         px, py = self.xy(volume, ph)
-        self.canvas.create_line(px, self.xy(0, 0)[1], px, self.xy(0, 14)[1], dash=(3, 3), tags="cursor")
-        self.canvas.create_oval(px - 4, py - 4, px + 4, py + 4, fill="black", tags="cursor")
-        self.info.config(fg="#1f2933", text=f"{volume:.2f} mL added   pH {ph:.2f}\n"
+        self.canvas.create_line(px, self.xy(0, 0)[1], px, self.xy(0, 14)[1], dash=(3, 3), fill=MUTED, tags="cursor")
+        self.canvas.create_oval(px - 4, py - 4, px + 4, py + 4, fill=INK, outline=WHITE, tags="cursor")
+        self.info.config(fg=INK, text=f"{volume:.2f} mL added   pH {ph:.2f}\n"
                          + phpka.titration_region(self.curve, self.analyte, volume))

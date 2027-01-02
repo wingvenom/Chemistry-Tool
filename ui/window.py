@@ -9,6 +9,7 @@ import sys
 import tkinter as tk
 from tkinter import filedialog
 from tkinter import messagebox
+from tkinter import ttk
 import numpy as np
 from rdkit import Chem
 from rdkit.Chem import rdDepictor
@@ -25,16 +26,28 @@ from ui.theme import BOND_TYPES
 from ui.theme import BOND_PX
 from ui.theme import PURPLE
 from ui.theme import GOLD
+from ui.theme import GOLD_INK
+from ui.theme import HAIRLINE
 from ui.theme import HOVER
-from ui.theme import BAR
+from ui.theme import ACTIVE
 from ui.theme import CARD
 from ui.theme import EDGE
+from ui.theme import ACTIVE_EDGE
+from ui.theme import MUTED
+from ui.theme import STUDIO
+from ui.theme import WHITE
+from ui.theme import WholeScale
 from ui.theme import CHIP
 from ui.theme import TIPS
 from ui.theme import AUTO_H
 from ui.theme import UI_FONT
 from ui.theme import PRESETS
+from ui.theme import apply_theme
 from ui.theme import canvas_image
+from ui.theme import font
+from ui.theme import grip
+from ui.theme import hairline
+from ui.theme import mark_active
 from ui.editor2d import Editor2DBase, Editor2DTools, Editor2DStudio
 from ui.dialogs.disclaimer import show_review
 from ui.editor_extras import Editor2DExtras
@@ -99,7 +112,7 @@ class MolSketcher(Editor2DBase, Viewer3DBase):
             color = LABEL.get(name, INK)
             on = name == el  # the chosen atom is filled with its own colour
             b.config(bg=color if on else CHIP[name], fg="white" if on else color,
-                     highlightbackground=GOLD if on else color)
+                     highlightbackground=color if on else CHIP[name])
         if el not in self.el_buttons:
             self.status.config(text=f"Drawing with {el}.")
 
@@ -113,20 +126,21 @@ class MolSketcher(Editor2DBase, Viewer3DBase):
             return
         from ui.panels.ptable import SERIES, category  # same colours as the big table
         table = Chem.GetPeriodicTable()
-        win = self.popout = tk.Frame(self.root, bg=CARD, highlightthickness=3,
-                                     highlightbackground=PURPLE, highlightcolor=PURPLE)
+        win = self.popout = tk.Frame(self.root, bg=WHITE, highlightthickness=1,
+                                     highlightbackground=ACTIVE_EDGE, highlightcolor=ACTIVE_EDGE)
 
-        head = tk.Frame(win, bg=PURPLE)
+        tk.Frame(win, bg=PURPLE, height=3).pack(fill=tk.X)
+        head = tk.Frame(win, bg=WHITE)
         head.pack(fill=tk.X)
-        title = tk.Label(head, text="Choose an element", bg=PURPLE, fg="white",
-                         font=("Helvetica", 12, "bold"), pady=5)
-        title.pack(side=tk.LEFT, padx=8)
-        shut = tk.Label(head, text="✕", bg=PURPLE, fg=GOLD, cursor="hand2",
-                        font=("Helvetica", 13, "bold"), padx=10)
+        title = tk.Label(head, text="Choose an element", bg=WHITE, fg=INK,
+                         font=font(12, "bold"), pady=7)
+        title.pack(side=tk.LEFT, padx=12)
+        shut = tk.Label(head, text="✕", bg=WHITE, fg=MUTED, cursor="hand2",
+                        font=font(12), padx=12)
         shut.pack(side=tk.RIGHT)
         shut.bind("<Button-1>", lambda _e: self.close_table())
-        tk.Frame(win, bg=GOLD, height=3).pack(fill=tk.X)
-        grid = tk.Frame(win, bg=CARD, padx=8, pady=8)
+        hairline(win).pack(fill=tk.X)
+        grid = tk.Frame(win, bg=WHITE, padx=12, pady=12)
         grid.pack()
 
         def pick(symbol):
@@ -154,9 +168,9 @@ class MolSketcher(Editor2DBase, Viewer3DBase):
             color = SERIES[category(z)]
             chosen = symbol == self.element
             chip = tk.Label(grid, text=symbol, width=3, pady=3, cursor="hand2",
-                            bg=PURPLE if chosen else color, fg="white" if chosen else "#111111",
-                            font=("Helvetica", 11, "bold"), highlightthickness=2,
-                            highlightbackground=EDGE, highlightcolor=EDGE)
+                            bg=PURPLE if chosen else color, fg="white" if chosen else INK,
+                            font=font(10, "bold"), highlightthickness=1,
+                            highlightbackground=color, highlightcolor=color)
             chip.grid(row=row, column=col, padx=1, pady=1)
 
             def enter(_e, chip=chip, z=z):
@@ -164,7 +178,7 @@ class MolSketcher(Editor2DBase, Viewer3DBase):
                 title.config(text=f"{z}  {table.GetElementName(z)}")
 
             chip.bind("<Enter>", enter)
-            chip.bind("<Leave>", lambda _e, chip=chip: chip.config(highlightbackground=EDGE))
+            chip.bind("<Leave>", lambda _e, chip=chip, color=color: chip.config(highlightbackground=color))
             chip.bind("<Button-1>", lambda _e, x=symbol: pick(x))
         grid.grid_rowconfigure(7, minsize=10)
         win.place(relx=0.5, y=50, anchor="n")  # always fully visible
@@ -378,15 +392,15 @@ class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
     def icon_button(self, parent, spec, command, tip, size=34):
         """Square button with an icon drawn on a 24 x 24 grid."""
         base = parent.cget("bg")
-        b = tk.Canvas(parent, width=size, height=size, bg=base, highlightthickness=1,
-                      highlightbackground=EDGE, highlightcolor=EDGE, cursor="hand2")
+        b = tk.Canvas(parent, width=size - 2, height=size - 2, bg=base, highlightthickness=1,
+                      highlightbackground=base, highlightcolor=base, cursor="hand2")
         b.base = base
-        k, off = (size - 8) / 24, 4
+        k, off = (size - 10) / 24, 5
         for part in spec.split(";"):
             kind, *args = part.split()
             if kind == "t":
                 b.create_text(size / 2, size / 2, text=args[0], fill=PURPLE,
-                              font=("Helvetica", int(args[1]), "bold"))
+                              font=font(int(args[1]), "bold"))
                 continue
             xy = [off + float(v) * k for v in args]
             if kind == "l":
@@ -413,6 +427,9 @@ class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
         """Show a small popup box after the mouse rests on a widget."""
         def show():
             root = self.root
+            self.tip_job = None
+            if not widget.winfo_exists():  # its panel was closed while the timer ran
+                return
             self.tip.config(text=text)
             self.tip.update_idletasks()
             x = widget.winfo_rootx() - root.winfo_rootx() + widget.winfo_width() + 6
@@ -436,20 +453,31 @@ class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
         widget.bind("<Leave>", hide, add="+")
         widget.bind("<Button-1>", hide, add="+")
 
-    def ptable_icon(self, parent, command, tip):
-        button_ = self.icon_button(parent, "t . 1", command, tip)
+    def ptable_icon(self, parent, command, tip, size=34):
+        button_ = self.icon_button(parent, "t . 1", command, tip, size)
         button_.delete("all")
         layout = ((0, 8), (0, 1, 6, 7, 8), (0, 1, 6, 7, 8), range(9), range(9))
         for row, cols in enumerate(layout + ((), range(2, 9))):
             for col in cols:
-                x, y = 4 + col * 3.3, 5 + row * 3.8
-                color = "#b7860b" if row == 6 else PURPLE
-                button_.create_rectangle(x, y, x + 2.3, y + 2.8, fill=color, outline=color)
+                # whole pixels, so the gaps between the squares stay even
+                x, y = (size - 26) // 2 + col * 3, (size - 20) // 2 + row * 3
+                color = GOLD_INK if row == 6 else PURPLE
+                button_.create_rectangle(x, y, x + 2, y + 2, fill=color, outline="")
         return button_
 
     def card(self, parent):
-        return tk.Frame(parent, bg=CARD, highlightthickness=1,
-                        highlightbackground=PURPLE, padx=3, pady=3)
+        return tk.Frame(parent, bg=CARD, highlightthickness=1, highlightbackground=EDGE,
+                        highlightcolor=EDGE, padx=4, pady=4)
+
+    def refresh_actions(self):
+        """Tint the toolbar buttons whose overlay or panel is switched on."""
+        shown = lambda frame: frame is not None and bool(frame.winfo_manager())
+        on = {"aromatic": self.show_aromatic, "chiral": self.show_chiral,
+              "calc": shown(self.calc_panel), "acid": shown(self.acid_panel),
+              "chair": shown(self.conf_panel), "ptable": shown(self.ptable),
+              "3d": shown(self.right_half)}
+        for key, state in on.items():
+            mark_active(self.action_buttons[key], state)
 
     def popup(self, entries):
         menu = tk.Menu(self.root, tearoff=False)
@@ -473,64 +501,85 @@ class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
         self.conf_panel = self.conf_sash = None
         self.calc_panel = self.acid_panel = None
 
-        root.config(bg=CARD, highlightthickness=3, highlightbackground=PURPLE,
-                    highlightcolor=PURPLE)
-        self.tip = tk.Label(root, bg="#fff8e1", fg="#1c1430", font=UI_FONT, padx=6, pady=3,
-                            relief=tk.SOLID, bd=1)
+        apply_theme(root)
+        root.config(bg=CARD)
+        self.tip = tk.Label(root, bg=INK, fg=WHITE, font=UI_FONT, padx=8, pady=4)
         self.tip_job = None
-        header = tk.Frame(root, bg=PURPLE)
+        # app bar: a purple strip, the name, and the SMILES box
+        tk.Frame(root, bg=PURPLE, height=3).pack(fill=tk.X)
+        header = tk.Frame(root, bg=WHITE, padx=12, pady=6)
         header.pack(fill=tk.X)
-        tk.Label(header, text="Molecule Sketcher (version 2)", bg=PURPLE, fg="white",
-                 font=("Helvetica", 14, "bold")).pack(side=tk.LEFT, padx=10, pady=6)
-        self.entry = tk.Entry(header, font=UI_FONT, width=12)
-        tk.Label(header, text="SMILES", bg=PURPLE, fg=GOLD).pack(side=tk.LEFT, padx=(10, 4))
-        for text, command in (("Add", self.add_molecule), ("Load", self.load_smiles)):
-            tk.Button(header, text=text, command=command, highlightbackground=PURPLE,
-                      fg=PURPLE, bg=GOLD).pack(side=tk.RIGHT, padx=4)
-        self.entry.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=3)
+        mark = tk.Canvas(header, width=24, height=24, bg=WHITE, highlightthickness=0)
+        mark.create_polygon(12, 1, 22, 6.5, 22, 17.5, 12, 23, 2, 17.5, 2, 6.5, fill=PURPLE)
+        mark.create_oval(8, 8, 16, 16, outline=GOLD, width=2)
+        mark.pack(side=tk.LEFT)
+        tk.Label(header, text="Molecule Sketcher", bg=WHITE, fg=INK,
+                 font=font(13, "bold")).pack(side=tk.LEFT, padx=(8, 4))
+        tk.Label(header, text="version 2", bg=WHITE, fg=GOLD_INK,
+                 font=font(9)).pack(side=tk.LEFT, pady=(3, 0))
+        self.entry = tk.Entry(header, font=UI_FONT, width=12, relief=tk.FLAT, bd=4, bg=CARD, fg=INK,
+                              insertbackground=INK, selectbackground=ACTIVE, selectforeground=INK,
+                              highlightthickness=1, highlightbackground=EDGE, highlightcolor=PURPLE)
+        tk.Label(header, text="SMILES", bg=WHITE, fg=MUTED,
+                 font=font(9, "bold")).pack(side=tk.LEFT, padx=(20, 6))
+        for text, command, look in (("Add", self.add_molecule, "TButton"),
+                                    ("Load", self.load_smiles, "Primary.TButton")):
+            ttk.Button(header, text=text, command=command, style=look, width=6,
+                       takefocus=False).pack(side=tk.RIGHT, padx=(6, 0))
+        self.entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self.add_tip(self.entry, "Type a SMILES string, then press Load or Add")
         self.entry.bind("<Return>", lambda _e: self.load_smiles())
 
-        tk.Frame(root, bg=GOLD, height=3).pack(fill=tk.X)
-        bar = tk.Frame(root, bg=BAR, highlightthickness=1, highlightbackground=EDGE,
-                       padx=4, pady=3)
+        hairline(root, HAIRLINE).pack(fill=tk.X)
+        bar = tk.Frame(root, bg=CARD, padx=8, pady=3)
         bar.pack(fill=tk.X)
-        actions = (
-            ("l 4 9 16 9 20 13 20 18; l 9 4 4 9 9 14", self.undo, "Undo"),
-            ("l 20 9 8 9 4 13 4 18; l 15 4 20 9 15 14", self.redo, "Redo"),
-            ("p 9 8 20 8 20 21 9 21; l 15 4 4 4 4 17", self.copy_selection, "Copy the selection (Ctrl+C)"),
-            ("p 5 5 19 5 19 21 5 21; p 9 2 15 2 15 7 9 7; l 8 12 16 12; l 8 16 16 16", self.paste,
-             "Paste at the last mouse position (Ctrl+V)"),
-            ("l 6 7 8 21 16 21 18 7; l 3 7 21 7; l 9 7 9 3 15 3 15 7", self.clear, "Clear"),
-            ("l 4 20 15 9; l 18 2 18 8; l 15 5 21 5", self.optimize_2d, "Tidy the 2D structure"),
-            ("p 12 2 21 7 21 17 12 22 3 17 3 7; l 3 7 12 12 21 7; l 12 12 12 22",
-             self.optimize_3d, "Optimize the 3D structure"),
-            ("p 3 3 17 3 21 7 21 21 3 21; o 8 11 16 19", lambda: self.save(self.c2d),
-             "Save 2D image"),
-            ("l 12 3 12 15; l 7 10 12 15 17 10; l 4 20 20 20", lambda: self.save(self.c3d),
-             "Export 3D image or file"),
-            ("p 12 2 21 7 21 17 12 22 3 17 3 7; o 7 7 17 17", self.toggle_aromaticity,
-             "Aromaticity: highlight rings and classify them"),
-            ("l 12 3 12 21; p 12 3 4 9 12 13; p 12 13 20 17 12 21", self.toggle_chirality,
-             "Chirality: find stereocenters and label R/S"),
-            ("p 5 2 19 2 19 22 5 22; l 8 6 16 6; d 7 10 10 13; d 14 10 17 13; d 7 16 10 19; "
-             "d 14 16 17 19", self.toggle_calculators, "Chemistry calculators (replaces the 3D side)"),
-            ("l 9 3 15 3; l 10 3 10 9; l 14 3 14 9; l 10 9 4 21; l 14 9 20 21; l 4 21 20 21; l 7 15 17 15",
-             self.toggle_acid_base, "Acids and bases (replaces the 3D side)"),
-            (conformers.icon_spec(), self.toggle_conformers,
-             "Chair conformations: ring flip, axial/equatorial and A-values"),
-            ("t SMI 8", self.show_smiles, "Show the SMILES code of the selected molecule in the SMILES box"),
-            ("p 2 5 22 5 22 19 2 19; l 13 5 13 19", self.toggle_3d, "Show or hide 3D"))
-        for spec, command, tip in actions:
-            self.icon_button(bar, spec, command, tip).pack(side=tk.LEFT, padx=2)
-        self.ptable_icon(bar, self.toggle_ptable,
-                         "Open or close the periodic table panel").pack(side=tk.LEFT, padx=2)
+        hairline(root).pack(fill=tk.X)
+        # (name, icon, command, tip), grouped: history, structure, analysis, panels, export
+        groups = (
+            (("undo", "l 4 9 16 9 20 13 20 18; l 9 4 4 9 9 14", self.undo, "Undo"),
+             ("redo", "l 20 9 8 9 4 13 4 18; l 15 4 20 9 15 14", self.redo, "Redo"),
+             ("copy", "p 9 8 20 8 20 21 9 21; l 15 4 4 4 4 17", self.copy_selection,
+              "Copy the selection (Ctrl+C)"),
+             ("paste", "p 5 5 19 5 19 21 5 21; p 9 2 15 2 15 7 9 7; l 8 12 16 12; l 8 16 16 16", self.paste,
+              "Paste at the last mouse position (Ctrl+V)"),
+             ("clear", "l 6 7 8 21 16 21 18 7; l 3 7 21 7; l 9 7 9 3 15 3 15 7", self.clear, "Clear")),
+            (("tidy", "l 4 20 15 9; l 18 2 18 8; l 15 5 21 5", self.optimize_2d, "Tidy the 2D structure"),
+             ("optimize", "p 12 2 21 7 21 17 12 22 3 17 3 7; l 3 7 12 12 21 7; l 12 12 12 22",
+              self.optimize_3d, "Optimize the 3D structure"),
+             ("3d", "p 2 5 22 5 22 19 2 19; l 13 5 13 19", self.toggle_3d, "Show or hide 3D")),
+            (("aromatic", "p 12 2 21 7 21 17 12 22 3 17 3 7; o 7 7 17 17", self.toggle_aromaticity,
+              "Aromaticity: highlight rings and classify them"),
+             ("chiral", "l 12 3 12 21; p 12 3 4 9 12 13; p 12 13 20 17 12 21", self.toggle_chirality,
+              "Chirality: find stereocenters and label R/S"),
+             ("smiles", "t SMI 8", self.show_smiles,
+              "Show the SMILES code of the selected molecule in the SMILES box")),
+            (("calc", "p 5 2 19 2 19 22 5 22; l 8 6 16 6; d 7 10 10 13; d 14 10 17 13; d 7 16 10 19; "
+              "d 14 16 17 19", self.toggle_calculators, "Chemistry calculators (replaces the 3D side)"),
+             ("acid", "l 9 3 15 3; l 10 3 10 9; l 14 3 14 9; l 10 9 4 21; l 14 9 20 21; l 4 21 20 21; l 7 15 17 15",
+              self.toggle_acid_base, "Acids and bases (replaces the 3D side)"),
+             ("chair", conformers.icon_spec(), self.toggle_conformers,
+              "Chair conformations: ring flip, axial/equatorial and A-values"),
+             ("ptable", None, self.toggle_ptable, "Open or close the periodic table panel")),
+            (("save2d", "p 3 3 17 3 21 7 21 21 3 21; o 8 11 16 19", lambda: self.save(self.c2d),
+              "Save 2D image"),
+             ("save3d", "l 12 3 12 15; l 7 10 12 15 17 10; l 4 20 20 20", lambda: self.save(self.c3d),
+              "Export 3D image or file")))
+        self.action_buttons = {}
+        for n, group in enumerate(groups):
+            if n:
+                hairline(bar, vertical=True).pack(side=tk.LEFT, fill=tk.Y, padx=8, pady=6)
+            for key, spec, command, tip in group:
+                b = (self.icon_button(bar, spec, command, tip, 32) if spec
+                     else self.ptable_icon(bar, command, tip, 32))
+                b.pack(side=tk.LEFT, padx=1)
+                self.action_buttons[key] = b
         self.icon_button(bar, "o 3 3 21 21; l 12 11 12 17; d 10.7 6 13.3 8.6", lambda: show_review(self.root),
-                         "Disclaimer and About").pack(side=tk.RIGHT, padx=2)
+                         "Disclaimer and About", 32).pack(side=tk.RIGHT)
 
-        self.status = tk.Label(root, anchor="w", bg="#32215c", fg="white", font=UI_FONT)
+        self.status = tk.Label(root, anchor="w", bg=CARD, fg=MUTED, font=UI_FONT, padx=12, pady=3)
         self.status.pack(side=tk.BOTTOM, fill=tk.X)
-        panes = tk.Frame(root, bg=GOLD)
+        hairline(root).pack(side=tk.BOTTOM, fill=tk.X)
+        panes = tk.Frame(root, bg=EDGE)
         panes.pack(fill=tk.BOTH, expand=True)
         panes.rowconfigure(0, weight=1)
         halves = []
@@ -543,22 +592,18 @@ class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
         left_half, self.right_half = halves
         self.left_half = left_half
         for half in halves:  # the selected window gets a coloured border (see select_window)
-            half.config(highlightthickness=3, highlightbackground="white", highlightcolor="white")
+            half.config(highlightthickness=2, highlightbackground="white", highlightcolor="white")
         root.bind_all("<ButtonPress-1>", self.note_click, add="+")
         for mod in ["Control"] + (["Command"] if root.tk.call("tk", "windowingsystem") == "aqua" else []):
             root.bind(f"<{mod}-s>", lambda _e: self.save_selected())
         # drag this bar to change how wide the 2D and 3D sides are
         self.split_fraction = 0.5
-        self.divider = tk.Frame(panes, bg=PURPLE, width=8, cursor="sb_h_double_arrow",
-                                highlightthickness=1, highlightbackground=GOLD)
-        self.divider.bind("<B1-Motion>", self.drag_divider)
-        self.divider.bind("<Enter>", lambda _e: self.divider.config(bg=GOLD))
-        self.divider.bind("<Leave>", lambda _e: self.divider.config(bg=PURPLE))
+        self.divider = grip(panes, True, self.drag_divider)
         self.add_tip(self.divider, "Drag to resize the 2D and 3D sides")
         self.divider.place(relx=0.5, rely=0, relheight=1, anchor="n")
         self.c2d = tk.Canvas(left_half, bg="white", highlightthickness=0, width=50, height=50)
         self.c2d.pack(fill=tk.BOTH, expand=True)
-        self.c3d = tk.Canvas(self.right_half, bg="#e6e0f3", highlightthickness=0,
+        self.c3d = tk.Canvas(self.right_half, bg=STUDIO[0], highlightthickness=0,
                              width=50, height=50)
         self.c3d.pack(fill=tk.BOTH, expand=True)
 
@@ -603,7 +648,7 @@ class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
                 command, tip = lambda n=name: self.tool.set(n), TIPS.get(name, name)
                 if name == "Pen":
                     tip = "Pen (right-click for colour and size)"
-            b = self.icon_button(tools, spec, command, tip)
+            b = self.icon_button(tools, spec, command, tip, 32)
             b.grid(row=i // 2, column=i % 2, padx=1, pady=1)
             buttons[name] = b
         pen_menu = [(c, lambda c=c: self.pen_color.set(c))
@@ -623,27 +668,27 @@ class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
             for name, b in buttons.items():
                 on = (name == tool or (name == "Orbitals" and "orbital" in tool)
                       or (name.startswith("=") and tool == "bond" + name[1]))
-                b.config(bg=GOLD if on else b.base)
+                mark_active(b, on)
 
         self.tool.trace_add("write", highlight)
         highlight()
 
         atoms = self.card(left_half)
-        tk.Label(atoms, text="Atoms", bg=PURPLE, fg="white",
-                 font=("Helvetica", 10, "bold")).pack(fill=tk.X, pady=(0, 3))
+        tk.Label(atoms, text="Atoms", bg=CARD, fg=MUTED,
+                 font=font(8, "bold")).pack(fill=tk.X, pady=(0, 2))
         self.el_buttons = {}
         for el in ELEMENTS:
             color = LABEL.get(el, INK)
             b = tk.Label(atoms, text=el, width=3, pady=1, bg=CHIP[el], fg=color, cursor="hand2",
-                         font=("Helvetica", 12, "bold"), highlightthickness=2,
-                         highlightbackground=color, highlightcolor=color)
+                         font=font(11, "bold"), highlightthickness=1,
+                         highlightbackground=CHIP[el], highlightcolor=CHIP[el])
             b.bind("<Button-1>", lambda _e, x=el: self.set_element(x))
             b.pack(pady=2, padx=2)
             self.el_buttons[el] = b
             self.add_tip(b, f"Draw with {el}")
         self.icon_button(atoms, "l 12 13 12 5; l 12 13 5 18; l 12 13 19 18; d 9 2 15 8; d 2 15 8 21; d 16 15 22 21",
-                         self.group_menu, "Add a functional group", 30).pack(pady=(3, 0))
-        self.ptable_icon(atoms, self.periodic_table, "Open the element picker").pack(pady=(3, 0))
+                         self.group_menu, "Add a functional group", 32).pack(pady=(3, 0))
+        self.ptable_icon(atoms, self.periodic_table, "Open the element picker", 32).pack(pady=(1, 0))
         atoms.place(in_=self.c2d, relx=1.0, x=-8, y=8, anchor="ne")
 
         rings = self.card(left_half)
@@ -659,51 +704,70 @@ class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
                 self.ring.set(n)
                 self.tool.set("Ring")
 
-            self.icon_button(rings, spec, pick, f"Ring: {n}", 30).pack(side=tk.LEFT)
+            self.icon_button(rings, spec, pick, f"Ring: {n}", 32).pack(side=tk.LEFT, padx=1)
         for n, tip in conformers.KINDS.items():
             def pick_shape(n=n):
                 self.ring.set(n)
                 self.tool.set("Ring")
 
-            self.icon_button(rings, conformers.ring_icon(n), pick_shape, tip, 30).pack(side=tk.LEFT)
+            self.icon_button(rings, conformers.ring_icon(n), pick_shape, tip, 32).pack(side=tk.LEFT, padx=1)
         rings.place(in_=self.c2d, x=8, rely=1.0, y=-8, anchor="sw")
 
         zoom = self.card(left_half)
         self.icon_button(zoom, "l 5 12 19 12", lambda: self.set_zoom(1 / 1.2), "Zoom out",
-                         30).pack(side=tk.LEFT)
-        self.zoom_label = tk.Label(zoom, text="100%", width=4, bg="white", fg=PURPLE)
+                         32).pack(side=tk.LEFT)
+        self.zoom_label = tk.Label(zoom, text="100%", width=5, bg=CARD, fg=MUTED, font=font(9))
         self.zoom_label.pack(side=tk.LEFT)
         self.icon_button(zoom, "l 5 12 19 12; l 12 5 12 19", lambda: self.set_zoom(1.2),
-                         "Zoom in", 30).pack(side=tk.LEFT)
+                         "Zoom in", 32).pack(side=tk.LEFT)
         zoom.place(in_=self.c2d, relx=1.0, rely=1.0, x=-8, y=-8, anchor="se")
+        self.palettes = tools, atoms, rings, zoom
 
         # rotation settings popout, then the 3D button card
         options = self.card(self.right_half)
-        tk.Label(options, text="Apply to panel", bg="white").pack()
-        ticks = tk.Frame(options, bg="white")
-        ticks.pack()
+        options.config(padx=12, pady=10)
+        options.columnconfigure(1, weight=1)
+
+        def caption(row, text):
+            tk.Label(options, text=text, bg=CARD, fg=MUTED, font=font(9), anchor="w").grid(
+                row=row, column=0, sticky="w", padx=(0, 10), pady=4)
+
+        tk.Label(options, text="Rotation", bg=CARD, fg=INK, font=font(11, "bold"), anchor="w").grid(
+            row=0, column=0, sticky="w")
+        ttk.Button(options, text="All", style="Small.TButton", width=5, takefocus=False,
+                   command=lambda: [v.set(True) for v in self.targets]).grid(row=0, column=1, sticky="e")
+        caption(1, "Apply to panel")
+        ticks = tk.Frame(options, bg=CARD)
+        ticks.grid(row=1, column=1, sticky="ew")
         for k, var in enumerate(self.targets):
-            tk.Checkbutton(ticks, text=str(k + 1), variable=var, bg="white").pack(side=tk.LEFT)
-        tk.Button(options, text="All",
-                  command=lambda: [v.set(True) for v in self.targets]).pack(fill=tk.X)
-        tk.Label(options, text="Degrees and axis", bg="white").pack()
-        self.degrees = tk.Entry(options, width=6)
+            ttk.Checkbutton(ticks, text=str(k + 1), variable=var, takefocus=False).pack(
+                side=tk.LEFT, padx=(0, 4))
+        caption(2, "Degrees")
+        self.degrees = tk.Entry(options, width=6, font=UI_FONT, relief=tk.FLAT, bd=3, bg=WHITE, fg=INK,
+                                highlightthickness=1, highlightbackground=EDGE, highlightcolor=PURPLE)
         self.degrees.insert(0, "30")
-        self.degrees.pack()
-        tk.OptionMenu(options, self.axis, "X", "Y", "Z", "View").pack(fill=tk.X)
-        self.speed = tk.Scale(options, from_=1, to=12, orient=tk.HORIZONTAL, label="Spin speed",
-                              bg="white")
+        self.degrees.grid(row=2, column=1, sticky="ew", pady=2)
+        caption(3, "Axis")
+        ttk.Combobox(options, textvariable=self.axis, values=("X", "Y", "Z", "View"), width=6,
+                     state="readonly").grid(row=3, column=1, sticky="ew", pady=2)
+        caption(4, "Spin speed")
+        pace = tk.Frame(options, bg=CARD)
+        pace.grid(row=4, column=1, sticky="ew")
+        shown = tk.Label(pace, bg=CARD, fg=INK, font=font(9), width=3, anchor="e")
+        shown.pack(side=tk.RIGHT)
+        self.speed = WholeScale(pace, label=shown, from_=1, to=12, orient=tk.HORIZONTAL)
         self.speed.set(3)
-        self.speed.pack()
-        tk.Checkbutton(options, text="Show hydrogens", variable=self.show_h,
-                       command=self.draw_3d, bg="white").pack()
+        self.speed.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        ttk.Checkbutton(options, text="Show hydrogens", variable=self.show_h, takefocus=False,
+                        command=self.draw_3d).grid(row=5, column=0, columnspan=2, sticky="w", pady=(6, 0))
 
         def toggle_options():
             if options.winfo_manager():
                 options.place_forget()
             else:
-                options.place(in_=self.c3d, x=56, y=8)
+                options.place(in_=self.c3d, x=8 + views.winfo_width() + 6, y=8)
                 options.lift()
+            mark_active(settings, bool(options.winfo_manager()))
 
         views = self.card(self.right_half)
         styles = [(n, lambda n=n: (self.style.set(n), self.draw_3d()))
@@ -723,9 +787,13 @@ class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
                  self.rotate_by, "Rotate by the set degrees"),
                 ("p 7 4 20 12 7 20", self.toggle_spin, "Spin on or off"),
                 ("t GIF 9", self.save_gif, "Save GIF")):
-            self.icon_button(views, spec, command, tip).pack(pady=1)
+            b = self.icon_button(views, spec, command, tip, 32)
+            b.pack(pady=1)
+            if command is toggle_options:
+                settings = b
         views.place(in_=self.c3d, x=8, y=8)
         self.select_window("2d")
+        self.refresh_actions()
 
     def keep_centred(self, e):
         """Move the drawing with the centre of the 2D area when the window resizes."""
@@ -737,11 +805,25 @@ class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
                     if key in item:
                         item[key] += d
         self.canvas_size = (e.width, e.height)
+        self.arrange_palettes(e.width, e.height)
         self.draw_2d()
+
+    def arrange_palettes(self, width, height):
+        """In a short window the bottom cards would cover the side ones, so tuck them in between."""
+        tools, atoms, rings, zoom = self.palettes
+        left, right = tools.winfo_reqwidth(), atoms.winfo_reqwidth()
+        room = width > left + right + rings.winfo_reqwidth() + zoom.winfo_reqwidth() + 50
+        low = height - rings.winfo_reqheight() - 24
+        rings.place_configure(x=14 + left if room and tools.winfo_reqheight() > low else 8)
+        # too narrow for both bottom cards side by side: zoom goes on top of the rings
+        narrow = width < rings.winfo_reqwidth() + zoom.winfo_reqwidth() + 24
+        zoom.place_configure(x=-14 - right if (room and atoms.winfo_reqheight() > low) or narrow else -8,
+                             y=-14 - rings.winfo_reqheight() if narrow else -8)
 
     # ---------- aromaticity ----------
     def toggle_aromaticity(self):
         self.show_aromatic = not self.show_aromatic
+        self.refresh_actions()
         self.draw_2d()
         self.draw_3d()
         self.status.config(text="Aromaticity on: green aromatic, red antiaromatic, grey non-aromatic."
@@ -756,6 +838,7 @@ class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
     # ---------- chirality ----------
     def toggle_chirality(self):
         self.show_chiral = not self.show_chiral
+        self.refresh_actions()
         self.draw_2d()
         self.draw_3d()
         if not self.show_chiral:
@@ -811,6 +894,7 @@ class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
             self.apply_split()
         if self.window_selected in self.side_panels() and self.window_selected != name:
             self.select_window("2d")
+        self.refresh_actions()
 
     def widen_side(self, wide, apply=True):
         """Give the right-hand side more room, or put the divider back where it was."""
@@ -853,23 +937,21 @@ class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
             try:
                 from ui.panels.ptable import PeriodicPanel
                 self.ptable = PeriodicPanel(self.root, self.set_element)
+                self.status.config(text="Click an element to read about it or draw with it.")
             except ImportError as exc:
                 if retry and self.install_package("mendeleev", exc):
                     self.toggle_ptable(retry=False)
                 return
             self.ptable.pack_propagate(False)
-            self.ptable.config(highlightthickness=3, highlightbackground=CARD, highlightcolor=CARD)
-            self.sash = tk.Frame(self.root, height=8, bg=PURPLE, cursor="sb_v_double_arrow",
-                                 highlightthickness=1, highlightbackground=GOLD)
-            self.sash.bind("<B1-Motion>", self.resize_ptable)
-            self.sash.bind("<Enter>", lambda _e: self.sash.config(bg=GOLD))
-            self.sash.bind("<Leave>", lambda _e: self.sash.config(bg=PURPLE))
+            self.ptable.config(highlightthickness=2, highlightbackground=CARD, highlightcolor=CARD)
+            self.sash = grip(self.root, False, self.resize_ptable)
             self.add_tip(self.sash, "Drag to resize the periodic table")
             self.ptable.config(height=int(self.root.winfo_height() * 0.5))
         self.close_conformers()
         # table goes along the bottom, above the status bar
         self.ptable.pack(side=tk.BOTTOM, fill=tk.X, before=panes)
         self.sash.pack(side=tk.BOTTOM, fill=tk.X, before=panes)
+        self.refresh_actions()
 
     def install_package(self, name, reason):
         question = (f"{reason}\n\nInstall {name} into the Python running this app?\n"
@@ -898,9 +980,9 @@ class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
     def select_window(self, name):
         self.window_selected = name
         for key, frame in self.window_frames().items():
-            normal = {"chair": PURPLE, "ptable": CARD}.get(key, "white")
-            colour = "#d99a00" if key == name else normal
-            frame.config(highlightthickness=3, highlightbackground=colour, highlightcolor=colour)
+            normal = {"chair": CARD, "ptable": CARD, "3d": STUDIO[0]}.get(key, "white")
+            colour = GOLD if key == name else normal
+            frame.config(highlightthickness=2, highlightbackground=colour, highlightcolor=colour)
 
     def note_click(self, e):
         widget = e.widget
@@ -949,21 +1031,19 @@ class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
             self.conf_panel = conformers.ConformerPanel(self.root, self.icon_button, self.add_tip)
             self.conf_panel.pack_propagate(False)
             self.conf_panel.grid_propagate(False)
-            self.conf_sash = tk.Frame(self.root, height=8, bg=PURPLE, cursor="sb_v_double_arrow",
-                                      highlightthickness=1, highlightbackground=GOLD)
-            self.conf_sash.bind("<B1-Motion>", self.resize_conformers)
-            self.conf_sash.bind("<Enter>", lambda _e: self.conf_sash.config(bg=GOLD))
-            self.conf_sash.bind("<Leave>", lambda _e: self.conf_sash.config(bg=PURPLE))
+            self.conf_sash = grip(self.root, False, self.resize_conformers)
             self.add_tip(self.conf_sash, "Drag to resize the chair panel")
             self.conf_panel.config(height=int(self.root.winfo_height() * 0.5))
         self.close_ptable()
         self.conf_panel.pack(side=tk.BOTTOM, fill=tk.X, before=panes)
         self.conf_sash.pack(side=tk.BOTTOM, fill=tk.X, before=panes)
+        self.refresh_actions()
 
     def close_conformers(self):
         if self.conf_panel and self.conf_panel.winfo_manager():
             self.conf_panel.pack_forget()
             self.conf_sash.pack_forget()
+            self.refresh_actions()
             if self.window_selected == "chair":
                 self.select_window("2d")
 
@@ -971,6 +1051,7 @@ class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
         if self.ptable and self.ptable.winfo_manager():
             self.ptable.pack_forget()
             self.sash.pack_forget()
+            self.refresh_actions()
             if self.window_selected == "ptable":
                 self.select_window("2d")
 

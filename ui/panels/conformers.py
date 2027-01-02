@@ -6,15 +6,15 @@ import json
 import math
 import tkinter as tk
 from tkinter import filedialog
+from tkinter import ttk
 
 from rdkit import Chem
 
 from engines import stereochemistry
 from engines.groups import ADD_MENU, TEMPLATES
-from ui.theme import CHIP, ELEMENTS, LABEL, canvas_image
+from ui.theme import (CARD, CHIP, EDGE, ELEMENTS, GOLD, INK, LABEL, MUTED, NOTE, PURPLE, SUCCESS, UI_FONT,
+                      WARN, apply_theme, canvas_image, font, hairline, mark_active)
 
-PURPLE, GOLD, CARD, EDGE, INK = "#4b2e83", "#e8d3a2", "#f5f2fb", "#a996d1", "#1f2933"
-BAR = "#e4dcf4"
 AXIAL, EQUATORIAL, GREY = "#c2410c", "#1d4ed8", "#9aa0aa"
 RT = 0.5925  # kcal/mol at 25 °C
 BOAT_ABOVE_CHAIR, TWIST_BOAT_ABOVE_CHAIR = 6.9, 5.5  # kcal/mol, unsubstituted cyclohexane
@@ -678,8 +678,9 @@ def ring_spec(sides, benzene=False):
 
 class ConformerPanel(tk.Frame):
     def __init__(self, parent, icon_button, add_tip):
-        super().__init__(parent, bg=CARD, highlightthickness=3, highlightbackground=PURPLE,
-                         highlightcolor=PURPLE)
+        super().__init__(parent, bg=CARD, highlightthickness=2, highlightbackground=CARD,
+                         highlightcolor=CARD)
+        apply_theme(self)
         self.icon_button, self.add_tip = icon_button, add_tip
         self.model = RingModel()
         self.subs, self.notes = self.model.read_groups()
@@ -697,7 +698,7 @@ class ConformerPanel(tk.Frame):
         self.build_top_bar()
         left = tk.Frame(self, bg=CARD)
         left.grid(row=1, column=0, sticky="nsew")
-        tk.Frame(self, bg=GOLD, width=3).grid(row=1, column=1, sticky="ns")
+        hairline(self, vertical=True).grid(row=1, column=1, sticky="ns")
         right = tk.Frame(self, bg=CARD)
         right.grid(row=1, column=2, sticky="nsew")
         self.build_left(left)
@@ -707,8 +708,11 @@ class ConformerPanel(tk.Frame):
 
     # ----- layout -----
     def build_top_bar(self):
-        bar = tk.Frame(self, bg=BAR, highlightthickness=1, highlightbackground=EDGE, padx=4, pady=3)
-        bar.grid(row=0, column=0, columnspan=3, sticky="ew")
+        strip = tk.Frame(self, bg=CARD)
+        strip.grid(row=0, column=0, columnspan=3, sticky="ew")
+        bar = tk.Frame(strip, bg=CARD, padx=6, pady=3)
+        bar.pack(fill=tk.X)
+        hairline(strip).pack(fill=tk.X)
         for icon, command, tip in (
                 ("undo", self.undo, "Undo (Ctrl+Z)"), ("redo", self.redo, "Redo (Ctrl+Y)"),
                 ("clear", self.clear, "Clear: remove everything you drew and keep the plain ring"),
@@ -716,26 +720,26 @@ class ConformerPanel(tk.Frame):
                 ("rs", self.toggle_rs, "R/S: mark every stereocenter with a dashed ring and its R or S (both sides)"),
                 ("left", lambda: self.save_picture("left"), "Save a picture of the left side only (PNG or JPG)"),
                 ("right", lambda: self.save_picture("right"), "Save a picture of the right side only (PNG or JPG)")):
-            button = self.icon_button(bar, ICONS[icon], command, tip, 34)
-            button.pack(side=tk.LEFT, padx=2)
+            button = self.icon_button(bar, ICONS[icon], command, tip, 32)
+            button.pack(side=tk.LEFT, padx=1)
             if icon == "erase":
                 self.tool_buttons["erase"] = button
             if icon == "rs":
                 self.rs_button = button
 
         self.mode_var = tk.StringVar(self, "cyclohexane")
-        group = tk.Frame(bar, bg=BAR)
-        group.pack(side=tk.LEFT, padx=(14, 2))
-        tk.Label(group, text="Ring", bg=BAR, fg=PURPLE, font=("Helvetica", 10, "bold")).pack(side=tk.LEFT, padx=(0, 4))
+        hairline(bar, vertical=True).pack(side=tk.LEFT, fill=tk.Y, padx=8, pady=6)
+        group = tk.Frame(bar, bg=CARD)
+        group.pack(side=tk.LEFT)
+        tk.Label(group, text="Ring", bg=CARD, fg=MUTED, font=font(9, "bold")).pack(side=tk.LEFT, padx=(0, 6))
         for mode, text in MODES.items():
-            r = tk.Radiobutton(group, text=text, value=mode, variable=self.mode_var, indicatoron=False,
-                               bg=BAR, fg=PURPLE, selectcolor=GOLD, padx=8, pady=2,
-                               command=lambda m=mode: self.set_mode(m))
-            r.pack(side=tk.LEFT)
+            r = ttk.Radiobutton(group, text=text, value=mode, variable=self.mode_var, style="Seg.Toolbutton",
+                                takefocus=False, command=lambda m=mode: self.set_mode(m))
+            r.pack(side=tk.LEFT, padx=(0, 2))
         self.add_tip(group, "Switch between a plain cyclohexane and sugar rings (hexose or pentose pyranoses)")
 
-        add = tk.Menubutton(bar, text="Add ▾", bg=GOLD, fg=PURPLE, relief=tk.RAISED,
-                            font=("Helvetica", 11, "bold"), padx=10)
+        hairline(bar, vertical=True).pack(side=tk.LEFT, fill=tk.Y, padx=8, pady=6)
+        add = ttk.Menubutton(bar, text="Add a group", takefocus=False)
         menu = tk.Menu(add, tearoff=False)
         for name in ADD_MENU:
             sub = tk.Menu(menu, tearoff=False)
@@ -743,53 +747,48 @@ class ConformerPanel(tk.Frame):
             sub.add_command(label="▼ dash (down)", command=lambda n=name: self.set_tool(("group", n, "down")))
             menu.add_cascade(label=f"{name}    A = {A_VALUES[name]}", menu=sub)
         add["menu"] = menu
-        add.pack(side=tk.LEFT, padx=(14, 4))
+        add.pack(side=tk.LEFT, padx=(0, 8))
         self.add_tip(add, "Add a common group, then click a ring carbon. The A-value of each group is in the menu.")
 
-        strip = tk.Frame(bar, bg=GOLD, highlightthickness=1, highlightbackground=PURPLE)
-        strip.pack(side=tk.LEFT, padx=8)
-        tk.Label(strip, text="Examples", bg=GOLD, fg=PURPLE, font=("Helvetica", 11, "bold"),
-                 padx=6).pack(side=tk.LEFT)
-        pick = tk.StringVar(self, "choose a ring…")
-        self.example_menu = tk.OptionMenu(strip, pick, "")
-        self.example_menu.config(bg="white", fg=INK, width=30, anchor="w")
+        pick = tk.StringVar(self, "Examples: choose a ring…")
+        self.example_menu = ttk.OptionMenu(bar, pick, pick.get(), style="Quiet.TMenubutton")
+        self.example_menu.config(width=26, takefocus=False)
         self.example_menu.pack(side=tk.LEFT)
-        self.add_tip(strip, "Common rings from practice problems (substituted chairs, menthol, sugars)")
-
+        self.add_tip(self.example_menu, "Common rings from practice problems (substituted chairs, menthol, sugars)")
 
     def build_left(self, left):
-        self.hint = tk.Label(left, anchor="w", bg=CARD, fg="#52606d", font=("Helvetica", 9),
+        self.hint = tk.Label(left, anchor="w", bg=CARD, fg=MUTED, font=font(9),
                              text="Pick a tool, then drag or click on the ring. Wedge = toward you, dash = away. "
                                   "Right-click erases.")
-        self.hint.pack(fill=tk.X, padx=6)
+        self.hint.pack(fill=tk.X, padx=8, pady=(4, 0))
         row = tk.Frame(left, bg=CARD)
         row.pack(fill=tk.BOTH, expand=True)
 
-        tools = tk.Frame(row, bg=CARD, highlightthickness=1, highlightbackground=PURPLE, padx=3, pady=3)
+        tools = tk.Frame(row, bg=CARD, padx=2, pady=2)
         tools.pack(side=tk.LEFT, fill=tk.Y, padx=(4, 0), pady=4)
         buttons = list(TOOL_BUTTONS) + [
             (f"ring{n}", ring_spec(n), RING_TIPS[n]) for n in (3, 4, 5, 6, 7, 8)
         ] + [("ringB", ring_spec(6, True), RING_TIPS["Benzene"])]
         for i, (tool, spec, tip) in enumerate(buttons):
-            b = self.icon_button(tools, spec, lambda t=tool: self.set_tool(t), tip, 34)
+            b = self.icon_button(tools, spec, lambda t=tool: self.set_tool(t), tip, 32)
             b.grid(row=i // 2, column=i % 2, padx=1, pady=1)
             self.tool_buttons[tool] = b
 
-        atoms = tk.Frame(row, bg=CARD, highlightthickness=1, highlightbackground=PURPLE, padx=3, pady=3)
+        atoms = tk.Frame(row, bg=CARD, padx=2, pady=2)
         atoms.pack(side=tk.RIGHT, fill=tk.Y, padx=(0, 4), pady=4)
-        tk.Label(atoms, text="Atoms", bg=PURPLE, fg="white", font=("Helvetica", 10, "bold")).pack(fill=tk.X, pady=(0, 3))
+        tk.Label(atoms, text="Atoms", bg=CARD, fg=MUTED, font=font(8, "bold")).pack(fill=tk.X)
         for el in ELEMENTS:
             color = LABEL.get(el, INK)
-            chip = tk.Label(atoms, text=el, width=3, pady=1, bg=CHIP[el], fg=color, cursor="hand2",
-                            font=("Helvetica", 12, "bold"), highlightthickness=2,
-                            highlightbackground=color, highlightcolor=color)
+            chip = tk.Label(atoms, text=el, width=3, bg=CHIP[el], fg=color, cursor="hand2",
+                            font=font(10, "bold"), highlightthickness=1,
+                            highlightbackground=CHIP[el], highlightcolor=CHIP[el])
             chip.bind("<Button-1>", lambda _e, x=el: self.pick_element(x))
-            chip.pack(pady=2, padx=2)
+            chip.pack(pady=1, padx=2)
             self.add_tip(chip, ATOM_TIPS[el])
             self.chips[el] = chip
 
         self.flat = tk.Canvas(row, bg="white", highlightthickness=1, highlightbackground=EDGE,
-                              width=50, height=50)
+                              highlightcolor=EDGE, width=50, height=50)
         self.flat.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=4, pady=4)
         self.flat.bind("<Button-1>", self.press)
         self.flat.bind("<B1-Motion>", self.drag)
@@ -803,9 +802,9 @@ class ConformerPanel(tk.Frame):
         self.bind_shortcuts(self.flat)
         self.flat.bind("<Button-1>", lambda _e: setattr(self, "last_side", "left"), add="+")
 
-        zoom = tk.Frame(self.flat, bg=CARD, highlightthickness=1, highlightbackground=PURPLE, padx=2, pady=2)
+        zoom = tk.Frame(self.flat, bg=CARD, highlightthickness=1, highlightbackground=EDGE, padx=2, pady=2)
         self.icon_button(zoom, ICONS["minus"], lambda: self.set_zoom(1 / 1.2), "Zoom out", 28).pack(side=tk.LEFT)
-        self.zoom_label = tk.Label(zoom, text="115%", width=4, bg=CARD, fg=PURPLE)
+        self.zoom_label = tk.Label(zoom, text="115%", width=5, bg=CARD, fg=MUTED, font=font(9))
         self.zoom_label.pack(side=tk.LEFT)
         self.icon_button(zoom, ICONS["plus"], lambda: self.set_zoom(1.2), "Zoom in", 28).pack(side=tk.LEFT)
         zoom.place(relx=1.0, rely=1.0, x=-6, y=-6, anchor="se")
@@ -814,17 +813,17 @@ class ConformerPanel(tk.Frame):
 
     def build_right(self, right):
         self.cv = tk.Canvas(right, bg="white", highlightthickness=1, highlightbackground=EDGE,
-                            width=50, height=50)
+                            highlightcolor=EDGE, width=50, height=50)
         self.cv.pack(fill=tk.BOTH, expand=True, padx=4, pady=(4, 2))
         self.cv.bind("<Configure>", lambda _e: self.redraw())
         self.bind_shortcuts(self.cv)
         self.cv.bind("<Button-1>", lambda _e: setattr(self, "last_side", "right"), add="+")
-        self.text = tk.Text(right, height=7, wrap="word", bg=CARD, fg=INK, relief=tk.FLAT,
-                            font=("Helvetica", 10), padx=6, pady=2)
+        self.text = tk.Text(right, height=6, wrap="word", bg=CARD, fg=INK, relief=tk.FLAT,
+                            font=UI_FONT, padx=10, pady=4, spacing3=3, highlightthickness=0)
         self.text.pack(fill=tk.X, padx=4, pady=(0, 4))
         self.text.bind("<Button-1>", lambda _e: setattr(self, "last_side", "right"), add="+")
-        self.text.tag_configure("best", foreground="#166534", font=("Helvetica", 10, "bold"))
-        self.text.tag_configure("note", foreground="#7a5a00")
+        self.text.tag_configure("best", foreground=SUCCESS, font=font(10, "bold"))
+        self.text.tag_configure("note", foreground=WARN)
 
     def bind_shortcuts(self, widget):
         """Ctrl+Z / Ctrl+Y while the pointer is over this window (Command on a Mac)."""
@@ -839,9 +838,9 @@ class ConformerPanel(tk.Frame):
     def set_tool(self, tool):
         self.tool = tool
         for name, b in self.tool_buttons.items():
-            b.config(bg=GOLD if name == tool else b.base)
+            mark_active(b, name == tool)
         for el, chip in self.chips.items():
-            chip.config(highlightbackground=GOLD if (tool == "atom" and el == self.element) else LABEL.get(el, INK))
+            chip.config(highlightbackground=PURPLE if (tool == "atom" and el == self.element) else CHIP[el])
         if isinstance(tool, tuple):
             side = "wedge" if tool[2] == "up" else "dash"
             self.hint.config(text=f"Click a ring carbon to add {tool[1]} (as a {side}). Click other atoms to attach it there.")
@@ -923,7 +922,7 @@ class ConformerPanel(tk.Frame):
 
     def toggle_rs(self):
         self.show_rs = not self.show_rs
-        self.rs_button.config(bg=GOLD if self.show_rs else self.rs_button.base)
+        mark_active(self.rs_button, self.show_rs)
         self.redraw()
 
     def ring_badge(self, canvas, x, y, label, size):
@@ -933,7 +932,7 @@ class ConformerPanel(tk.Frame):
                            dash=(3, 2) if label == "?" else ())
         bx, by = x + size * 1.15, y - size * 1.15
         canvas.create_oval(bx - 9, by - 9, bx + 9, by + 9, fill="white", outline=color, width=2)
-        canvas.create_text(bx, by, text=label, fill=color, font=("Helvetica", 11, "bold"))
+        canvas.create_text(bx, by, text=label, fill=color, font=font(11, "bold"))
 
     def report(self):
         """Show why the last action was refused, if it was."""
@@ -1004,7 +1003,7 @@ class ConformerPanel(tk.Frame):
             self.flat.create_line(*[v for p in pts for v in self.screen(*p)], width=2, fill="#3b6cf6")
             ex, ey = self.screen(*pts[-1])
             self.flat.create_text(ex + 14, ey - 14, anchor="w", fill="#1d4ed8",
-                                  font=("Helvetica", 13, "bold"), text=f"+{len(pts) - 1} C")
+                                  font=font(13, "bold"), text=f"+{len(pts) - 1} C")
         elif self.tool in ("single", "double", "triple", "wedge", "dash", "atom"):
             self.flat.create_line(sx, sy, *self.screen(*self.drag_end(x, y)), width=2, fill="#3b6cf6", dash=(4, 3))
 
@@ -1065,17 +1064,17 @@ class ConformerPanel(tk.Frame):
         if c.winfo_width() < 80:
             return
         ring = [self.screen(*m.pos(k)) for k in range(6)]
-        c.create_polygon(*[v for p in ring for v in p], fill="#f7f4fc", outline="")
+        c.create_polygon(*[v for p in ring for v in p], fill=CARD, outline="")
         c.create_text(8, 8, anchor="nw", text="viewed from above", fill=GREY,
-                      font=("Helvetica", 9, "italic"))
+                      font=font(9, "italic"))
         labels = {i: m.label(i) for i in range(len(m.atoms))}
         for u, v, order in m.bonds:
             self.draw_bond(u, v, order, labels)
-        font = ("Helvetica", max(8, int(13 * z)), "bold")
+        letters = font(max(8, int(13 * z)), "bold")
         for i, text in labels.items():
             if text:
                 x, y = self.screen(*m.pos(i))
-                c.create_text(x, y, text=text, font=font, fill=LABEL.get(m.atoms[i]["el"], INK))
+                c.create_text(x, y, text=text, font=letters, fill=LABEL.get(m.atoms[i]["el"], INK))
         for center in self.centers:
             x, y = self.screen(*m.pos(center["atom"]))
             self.ring_badge(c, x, y, center["label"], max(11, 15 * z))
@@ -1086,7 +1085,7 @@ class ConformerPanel(tk.Frame):
             cx, cy = self.screen(0, 0)
             length = math.hypot(cx - x, cy - y) or 1
             c.create_text(x + (cx - x) / length * 17 * z, y + (cy - y) / length * 17 * z, text=self.numbers[k],
-                          fill=PURPLE, font=("Helvetica", max(7, int(9 * z)), "bold"))
+                          fill=PURPLE, font=font(max(7, int(9 * z)), "bold"))
 
     def draw_bond(self, u, v, order, labels):
         c, m, z = self.flat, self.model, self.zoom
@@ -1139,7 +1138,7 @@ class ConformerPanel(tk.Frame):
                  ("Chair 2 (ring flip)", chair_layout(True), "chair", True),
                  ("Boat", boat_layout(), "boat", False)]
         cw = w / 3
-        top, bottom = 46, 34
+        top, bottom = 30, 42
         scale = 1e9
         for _, layout, kind, _ in cells:  # one scale so the three drawings stay comparable
             xs, ys = [p[0] for p in layout[0]], [p[1] for p in layout[0]]
@@ -1149,8 +1148,11 @@ class ConformerPanel(tk.Frame):
                     xs.append(layout[0][k][0] + vec[0] * 1.1)
                     ys.append(layout[0][k][1] + vec[1] * 1.1)
             scale = min(scale, (cw - 20) / (max(xs) - min(xs)), (h - top - bottom - 10) / (max(ys) - min(ys)))
-        c.create_text(8, 8, anchor="nw", text="● axial", fill=AXIAL, font=("Helvetica", 9, "bold"))
-        c.create_text(62, 8, anchor="nw", text="● equatorial", fill=EQUATORIAL, font=("Helvetica", 9, "bold"))
+        c.create_text(w - 8, 6, anchor="ne", text="axial ●", fill=AXIAL, font=font(8, "bold"))
+        c.create_text(w - 8, 20, anchor="ne", text="equatorial ●", fill=EQUATORIAL, font=font(8, "bold"))
+        if result["stable"] is not None:  # a quiet card behind the preferred chair
+            n = result["stable"]
+            c.create_rectangle(n * cw + 5, 4, (n + 1) * cw - 5, h - 4, fill=NOTE, outline=GOLD)
         for n, (title, layout, kind, flip) in enumerate(cells):
             pts = layout[0]
             xs = [p[0] for p in pts]
@@ -1166,10 +1168,7 @@ class ConformerPanel(tk.Frame):
             def to_screen(p, ox=ox, oy=oy):
                 return ox + p[0] * scale, oy - p[1] * scale
 
-            if kind == "chair" and result["stable"] == int(flip):
-                c.create_rectangle(n * cw + 4, top - 4, (n + 1) * cw - 4, h - bottom + 22,
-                                   outline=GOLD, width=4)
-            c.create_text(n * cw + cw / 2, 30, text=title, font=("Helvetica", 11, "bold"), fill=PURPLE)
+            c.create_text(n * cw + cw / 2, 16, text=title, font=font(11, "bold"), fill=PURPLE)
             slot_of = (lambda k: SIGMA[k]) if flip else (lambda k: k)
             for k in range(6):  # ring bonds; the front edge is drawn thicker
                 j = (k + 1) % 6
@@ -1181,7 +1180,7 @@ class ConformerPanel(tk.Frame):
                 if atoms[k] != "C":
                     c.create_oval(x - 10, y - 10, x + 10, y + 10, fill="white", outline="white")
                     c.create_text(x, y, text=self.model.label(k) or atoms[k],
-                                  font=("Helvetica", 11, "bold"), fill=LABEL.get(atoms[k], INK))
+                                  font=font(11, "bold"), fill=LABEL.get(atoms[k], INK))
                     continue
                 for slot in ("up", "down"):
                     vec, role = self.stub(k, slot, layout, kind)
@@ -1194,7 +1193,7 @@ class ConformerPanel(tk.Frame):
                     run = (ex - x) / length  # longer labels move out so they clear the ring
                     lx, ly = ex + run * (7 + 3.6 * len(label) * abs(run)), ey + (ey - y) / length * 9
                     c.create_text(lx, ly, text=label, fill=color if entry else GREY,
-                                  font=("Helvetica", 12, "bold") if entry else ("Helvetica", 8))
+                                  font=font(12, "bold") if entry else font(8))
             mx, my = to_screen((sum(p[0] for p in pts) / 6, sum(p[1] for p in pts) / 6))
             for k in range(6):  # position numbers match the flat ring
                 if not self.numbers[k]:
@@ -1203,7 +1202,7 @@ class ConformerPanel(tk.Frame):
                 length = math.hypot(mx - x, my - y) or 1
                 bx, by = x + (mx - x) / length * 13, y + (my - y) / length * 13
                 c.create_oval(bx - 7, by - 7, bx + 7, by + 7, fill="white", outline=EDGE)
-                c.create_text(bx, by, text=self.numbers[k], fill=PURPLE, font=("Helvetica", 8, "bold"))
+                c.create_text(bx, by, text=self.numbers[k], fill=PURPLE, font=font(8, "bold"))
             for center in self.centers:  # R/S is the same in every conformation
                 if center["atom"] < 6:
                     x, y = to_screen(pts[center["atom"]])
@@ -1212,11 +1211,12 @@ class ConformerPanel(tk.Frame):
                 energy = result["energy"][int(flip)]
                 note = f"axial strain {energy:.2f} kcal/mol"
                 if result["stable"] == int(flip):
-                    note += "  ★ more stable"
-                color = "#166534" if result["stable"] == int(flip) else INK
+                    note += "\n★ more stable"
+                color = SUCCESS if result["stable"] == int(flip) else INK
             else:
                 note, color = f"≈ +{BOAT_ABOVE_CHAIR} kcal/mol above the chair", INK
-            c.create_text(n * cw + cw / 2, h - 12, text=note, fill=color, font=("Helvetica", 9, "bold"))
+            c.create_text(n * cw + cw / 2, h - 22, text=note, fill=color, justify=tk.CENTER,
+                          width=max(60, cw - 14), font=font(9 if cw > 180 else 8, "bold"))
 
     def summary(self, result):
         t = self.text

@@ -5,7 +5,7 @@ Both are drawn over the main window, and the agreement is asked for on every sta
 import tkinter as tk
 import webbrowser
 
-from ui.theme import CARD, EDGE, INK, PURPLE, UI_FONT
+from ui.theme import ACTIVE, CARD, EDGE, HOVER, INK, PURPLE, PURPLE_LIT, UI_FONT, font
 from ui.version import APP_VERSION, REPO_URL, build_mode
 
 AGREEMENT = ("I understand this is an educational tool and not a substitute for lab SOPs "
@@ -86,7 +86,7 @@ class DisclaimerView(tk.Frame):
             self.bind("<Escape>", lambda _e: self.destroy())
 
         tk.Label(page, text="Disclaimer", bg=PURPLE, fg="white", anchor="w", padx=12, pady=8,
-                 font=("Helvetica", 14, "bold")).pack(fill=tk.X)
+                 font=font(14, "bold")).pack(fill=tk.X)
         # the controls are packed before the text, so a short screen never hides them
         bottom = tk.Frame(page, bg="white", padx=12, pady=8)
         bottom.pack(side=tk.BOTTOM, fill=tk.X)
@@ -96,26 +96,31 @@ class DisclaimerView(tk.Frame):
             self.agreed = tk.BooleanVar(self, False)
             self.check = tk.Checkbutton(bottom, text=AGREEMENT, variable=self.agreed, bg="white",
                                         fg=INK, font=UI_FONT, anchor="w", justify=tk.LEFT,
+                                        activebackground="white", highlightthickness=0,
                                         wraplength=640, command=self.update_button)
             self.check.pack(side=tk.BOTTOM, fill=tk.X)
             self.continue_button = tk.Button(buttons, text="Agree and continue", bg=PURPLE,
                                              fg="white", font=UI_FONT, state=tk.DISABLED,
+                                             relief=tk.FLAT, activebackground=PURPLE_LIT,
+                                             activeforeground="white", disabledforeground=ACTIVE,
                                              command=self.agree)
             self.continue_button.pack(side=tk.RIGHT)
-            self.decline_button = tk.Button(buttons, text="Decline", bg=CARD, font=UI_FONT,
+            self.decline_button = tk.Button(buttons, text="Decline", bg=CARD, fg=INK, font=UI_FONT,
+                                            relief=tk.FLAT, activebackground=HOVER,
                                             command=self.decline)
             self.decline_button.pack(side=tk.RIGHT, padx=8)
         else:
-            tk.Button(buttons, text="Close", bg=CARD, font=UI_FONT,
+            tk.Button(buttons, text="Close", bg=CARD, fg=INK, font=UI_FONT, relief=tk.FLAT, activebackground=HOVER,
                       command=self.destroy).pack(side=tk.RIGHT)
-        tk.Button(buttons, text="Project page and issues", bg=CARD, fg=PURPLE, font=UI_FONT,
+        tk.Button(buttons, text="Project page and issues", bg=CARD, fg=PURPLE, font=UI_FONT, relief=tk.FLAT, activebackground=HOVER,
                   command=lambda: webbrowser.open(REPO_URL)).pack(side=tk.LEFT)
 
         box = tk.Frame(page, bg=CARD, highlightthickness=1, highlightbackground=EDGE)
         box.pack(fill=tk.BOTH, expand=True, padx=12, pady=(10, 0))
-        scroll = tk.Scrollbar(box)
+        scroll = tk.Scrollbar(box, bg=ACTIVE, activebackground=ACTIVE, troughcolor=CARD, bd=0,
+                              highlightthickness=0, elementborderwidth=0)
         scroll.pack(side=tk.RIGHT, fill=tk.Y)
-        self.text = tk.Text(box, wrap=tk.WORD, bg=CARD, fg=INK, font=UI_FONT, relief=tk.FLAT,
+        self.text = tk.Text(box, wrap=tk.WORD, bg=CARD, fg=INK, font=UI_FONT, relief=tk.FLAT, highlightthickness=0,
                             padx=12, pady=8, width=20, height=5, yscrollcommand=scroll.set)
         self.text.pack(fill=tk.BOTH, expand=True)
         scroll.config(command=self.text.yview)
@@ -123,7 +128,7 @@ class DisclaimerView(tk.Frame):
 
     def write_text(self):
         t = self.text
-        t.tag_configure("head", font=("Helvetica", 11, "bold"), foreground=PURPLE,
+        t.tag_configure("head", font=font(11, "bold"), foreground=PURPLE,
                         spacing1=10, spacing3=4)
         t.tag_configure("item", lmargin1=8, lmargin2=20, spacing3=3)
         t.insert(tk.END, f"Chemistry-Tool version {APP_VERSION}\nBuild: {build_mode()}\n"

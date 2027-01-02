@@ -13,6 +13,12 @@ from ui.theme import INK
 from ui.theme import LABEL
 from ui.theme import BOND_PX
 from ui.theme import UI_FONT
+from ui.theme import ACTIVE_EDGE
+from ui.theme import HALO
+from ui.theme import HALO_SOFT
+from ui.theme import font
+
+ATOM_FONT = font(14, "bold")
 
 
 class Editor2DBase:
@@ -110,6 +116,17 @@ class Editor2DBase:
         self.selected = self.hover = self.sel_bond = None
         self.changed()
 
+    def label_gap(self, i, dx, dy):
+        """How far a bond leaving atom i towards (dx, dy) stays clear of the atom's letters."""
+        text = self.labels.get(i)
+        if not text:
+            return 0
+        wide = self.c2d.tk.call("font", "measure", ATOM_FONT, text) / 2 + 3
+        length = math.hypot(dx, dy) or 1
+        ux, uy = abs(dx) / length, abs(dy) / length
+        edge = min(wide / ux if ux > 0.01 else math.inf, 11 / uy if uy > 0.01 else math.inf)
+        return min(edge, length * 0.42)  # two long labels must leave some bond between them
+
     def draw_2d(self):
         c = self.c2d
         c.delete("all")
@@ -117,7 +134,7 @@ class Editor2DBase:
         mol.UpdatePropertyCache(strict=False)
         rings = [set(r) for r in Chem.GetSymmSSSR(mol)]
 
-        for i, color in ((self.hover, "#e3e8ef"), (self.selected, "#ffe2a8")):
+        for i, color in ((self.hover, HALO_SOFT), (self.selected, HALO)):
             if i is not None:
                 a = self.atoms[i]
                 c.create_oval(a["x"] - 13, a["y"] - 13, a["x"] + 13, a["y"] + 13,
@@ -127,7 +144,7 @@ class Editor2DBase:
             u, v, _ = self.bonds[self.sel_bond]
             c.create_line(self.atoms[u]["x"], self.atoms[u]["y"],
                           self.atoms[v]["x"], self.atoms[v]["y"],
-                          width=15, fill="#ffe2a8", capstyle=tk.ROUND)
+                          width=15, fill=HALO, capstyle=tk.ROUND)
 
         labels = {}
         for i, (a, atom) in enumerate(zip(self.atoms, mol.GetAtoms())):
@@ -148,8 +165,8 @@ class Editor2DBase:
             length = np.linalg.norm(d) or 1.0
             d /= length
             n = np.array([-d[1], d[0]])
-            p2 = p + d * (11 if u in labels else 0)
-            q2 = q - d * (11 if v in labels else 0)
+            p2 = p + d * self.label_gap(u, *(q - p))
+            q2 = q - d * self.label_gap(v, *(q - p))
             lines = [(0, 0)] if order == 1 else [(-3, 0), (3, 0)]
             if order == 3:
                 lines = [(-5, 0), (0, 0), (5, 0)]
@@ -165,7 +182,7 @@ class Editor2DBase:
         for i, text in labels.items():
             a = self.atoms[i]
             c.create_text(a["x"], a["y"], text=text, fill=LABEL.get(a["el"], INK),
-                          font=("Helvetica", 14, "bold"))
+                          font=ATOM_FONT)
 
 
 class Editor2DTools(Editor2DBase):
@@ -299,7 +316,7 @@ class Editor2DTools(Editor2DBase):
                 self.draw_2d()
                 self.c2d.create_line(*begin, *end, fill="#3b6cf6", width=2)
                 if target is None:
-                    self.c2d.create_text(*end, text=self.element, font=("Helvetica", 14, "bold"),
+                    self.c2d.create_text(*end, text=self.element, font=ATOM_FONT,
                                          fill=LABEL.get(self.element, INK))
             return
         if self.tool.get().startswith("bond") and self.start:
@@ -437,7 +454,7 @@ class Editor2DTools(Editor2DBase):
             self.c2d.create_oval(px - 3, py - 3, px + 3, py + 3, fill="#3b6cf6", outline="")
         added = len(points) - (1 if hit is not None else 0)
         self.c2d.create_text(x2 + 14, y2 - 14, anchor="w", fill="#1d4ed8",
-                             font=("Helvetica", 13, "bold"), text=f"+{added} C")
+                             font=font(13, "bold"), text=f"+{added} C")
 
     def add_chain(self, x, y, x2, y2):
         hit, points = self.chain_points(x, y, x2, y2)
@@ -559,9 +576,7 @@ class Editor2DTools(Editor2DBase):
             length = math.hypot(dx, dy) or 1
             nx, ny = -dy / length * 6, dx / length * 6
             # stop short of atom labels so the wedge never runs under the letters
-            labels = getattr(self, "labels", {})
-            gap = lambda i: max(11, 4.5 * len(labels[i]) + 4) if i in labels else 0
-            t0, t1 = gap(u) / length, 1 - gap(v) / length
+            t0, t1 = self.label_gap(u, dx, dy) / length, 1 - self.label_gap(v, dx, dy) / length
             if t1 <= t0:
                 continue
             c.create_line(a["x"] + dx * t0, a["y"] + dy * t0, a["x"] + dx * t1,
@@ -579,7 +594,9 @@ class Editor2DTools(Editor2DBase):
         for i, a in enumerate(self.atoms):
             x, y = a["x"], a["y"]
             if i in self.picked:
-                c.create_oval(x - 12, y - 12, x + 12, y + 12, outline="#3b6cf6", width=2)
+                # a tinted halo under the drawing, so bonds and letters stay readable on top
+                c.tag_lower(c.create_oval(x - 12, y - 12, x + 12, y + 12, fill=HALO,
+                                          outline=ACTIVE_EDGE, width=1))
             spots = [(0, -15)] * bool(a.get("rad")) + [(-4, -15)] * (a.get("rad") == 2)
             for k in range(a.get("lp", 0)):
                 px, py = ((0, -15), (15, 0), (0, 15), (-15, 0))[k]
@@ -606,12 +623,12 @@ class Editor2DTools(Editor2DBase):
             if n["kind"] == "Text":
                 if n is not self.editing:
                     c.create_text(x, y, text=n["text"], fill=INK, anchor="nw",
-                                  width=x2 - x, font=("Helvetica", 14))
+                                  width=x2 - x, font=font(14))
                 continue
             if n["kind"] == "Brackets":
                 for bx, tick in ((min(x, x2), 8), (max(x, x2), -8)):
                     c.create_line(bx + tick, y, bx, y, bx, y2, bx + tick, y2, width=2)
-                c.create_text(max(x, x2) + 10, max(y, y2), text="n", font=("Helvetica", 14, "italic"))
+                c.create_text(max(x, x2) + 10, max(y, y2), text="n", font=font(14, "italic"))
                 continue
             self.draw_orbital(n["kind"], x, y, x2 - x, y2 - y)
 
@@ -710,9 +727,10 @@ class Editor2DStudio(Editor2DTools):
             c.scale(item, cx, cy, z, z)
             kind = c.type(item)
             if kind == "text":
-                size = next((abs(int(t)) for t in c.itemcget(item, "font").split()
-                             if t.lstrip("-").isdigit()), 11)
-                c.itemconfig(item, font=("Helvetica", max(5, round(size * z)), "bold"))
+                words = c.itemcget(item, "font").split()
+                size = next((abs(int(t)) for t in words if t.lstrip("-").isdigit()), 11)
+                looks = [t for t in words if t in ("bold", "italic")]
+                c.itemconfig(item, font=font(max(5, round(size * z)), *looks))
                 c.itemconfig(item, width=float(c.itemcget(item, "width")) * z)
             elif kind not in ("image", "window"):
                 c.itemconfig(item, width=float(c.itemcget(item, "width")) * z)
@@ -903,8 +921,9 @@ class Editor2DStudio(Editor2DTools):
 
     def open_text(self, note):
         self.editing = note
-        self.editor = tk.Text(self.c2d, font=("Helvetica", 14), wrap="word", height=3,
-                              relief=tk.SOLID, bd=1, undo=True)
+        self.editor = tk.Text(self.c2d, font=font(14), wrap="word", height=3,
+                              relief=tk.FLAT, bd=0, undo=True, fg=INK, highlightthickness=1,
+                              highlightbackground=ACTIVE_EDGE, highlightcolor=ACTIVE_EDGE)
         self.editor.insert("1.0", note["text"])
         self.editor.bind("<Escape>", lambda _e: self.commit_text())
         self.draw_2d()
@@ -946,7 +965,7 @@ class Editor2DStudio(Editor2DTools):
             c.create_oval(a["x"] - 15, a["y"] - 15, a["x"] + 15, a["y"] + 15, outline=color,
                           width=2, dash=(3, 2) if center["label"] == "?" else ())
             c.create_oval(x - 9, y - 9, x + 9, y + 9, fill="white", outline=color, width=2)
-            c.create_text(x, y, text=center["label"], fill=color, font=("Helvetica", 11, "bold"))
+            c.create_text(x, y, text=center["label"], fill=color, font=font(11, "bold"))
 
     def draw_aromaticity(self):
         c = self.c2d
@@ -957,7 +976,7 @@ class Editor2DStudio(Editor2DTools):
             c.tag_lower(shape)  # behind the bonds
             x, y = (sum(v) / len(points) for v in zip(*points))
             c.create_text(x, y, text=f"{number}\n{ring['kind'].replace('-aromatic', '')}",
-                          justify=tk.CENTER, fill=INK, font=("Helvetica", 8, "bold"))
+                          justify=tk.CENTER, fill=INK, font=font(8, "bold"))
 
     def draw_orbital(self, kind, x, y, dx, dy):
         c, name = self.c2d, kind.replace(" orbital", "")

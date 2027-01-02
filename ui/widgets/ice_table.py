@@ -1,17 +1,20 @@
 """ICE table laid out as on paper. Maths lives in engines/."""
 import tkinter as tk
+from tkinter import ttk
 
 from engines import calc_engine as ce
 from ui.panels.widgets import Debounce
-from ui.theme import BAR, CARD, EDGE, INK, PURPLE, UI_FONT
+from ui.theme import (BAR, CARD, EDGE, ERROR, ERROR_BG, INK, MUTED, PURPLE, UI_FONT, WHITE, apply_theme,
+                      font)
 from ui.widgets.fraction_card import Work
 
-BAD, BAD_BG, WHITE = "#d11f1f", "#ffe3e3", "#ffffff"
+BAD, BAD_BG = ERROR, ERROR_BG
 
 
 class IceTable(tk.Frame):
     def __init__(self, parent):
         super().__init__(parent, bg=WHITE)
+        apply_theme(self)
         self.columnconfigure(0, weight=1)
         self.live = Debounce(self, lambda: self.calculate(strict=False))
         self.k_left = False
@@ -20,20 +23,20 @@ class IceTable(tk.Frame):
         top.columnconfigure((0, 2), weight=1, uniform="side")
         self.sides = []
         for col, name, example in ((0, "Reactants", "H2(g) + I2(g)"), (2, "Products", "HI(g)")):
-            tk.Label(top, text=name, bg=WHITE, fg=INK).grid(row=0, column=col, sticky="w")
+            tk.Label(top, text=name, bg=WHITE, fg=MUTED).grid(row=0, column=col, sticky="w")
             e = self.entry(top)
             e.insert(0, example)
             e.grid(row=1, column=col, sticky="ew")
             e.bind("<KeyRelease>", lambda _e: self.build())
             self.sides.append(e)
-        tk.Label(top, text="→", bg=WHITE, fg=PURPLE, font=("Helvetica", 18)).grid(row=1, column=1, padx=6)
+        tk.Label(top, text="→", bg=WHITE, fg=PURPLE, font=font(18)).grid(row=1, column=1, padx=6)
         tk.Label(self, text="Add (g), (aq), (s) or (l). Fill in initial values (blank = 0), then give K, or one "
-                 "equilibrium value to find K.", bg=WHITE, fg="#6b7280", wraplength=440,
+                 "equilibrium value to find K.", bg=WHITE, fg=MUTED, wraplength=440,
                  justify=tk.LEFT).grid(sticky="w", pady=4)
         # the table scrolls sideways when a reaction has many species
         self.view = tk.Canvas(self, bg=WHITE, highlightthickness=0, height=170, width=100)
         self.view.grid(sticky="ew")
-        bar = tk.Scrollbar(self, orient=tk.HORIZONTAL, command=self.view.xview)
+        bar = ttk.Scrollbar(self, orient=tk.HORIZONTAL, command=self.view.xview)
         bar.grid(sticky="ew")
         self.view.config(xscrollcommand=bar.set)
         self.grid_frame = tk.Frame(self.view, bg=EDGE)  # the background shows through as grid lines
@@ -42,7 +45,7 @@ class IceTable(tk.Frame):
             scrollregion=self.view.bbox("all"), height=self.grid_frame.winfo_reqheight()))
         below = tk.Frame(self, bg=WHITE)
         below.grid(sticky="ew", pady=6)
-        tk.Label(below, text="K =", bg=WHITE, fg=PURPLE, font=("Helvetica", 14, "bold")).pack(side=tk.LEFT)
+        tk.Label(below, text="K =", bg=WHITE, fg=PURPLE, font=font(14, "bold")).pack(side=tk.LEFT)
         self.k = self.entry(below)
         self.k.pack(side=tk.LEFT, padx=6)
         self.k.bind("<FocusOut>", lambda _e: (setattr(self, "k_left", True), self.live()))
@@ -57,7 +60,7 @@ class IceTable(tk.Frame):
 
     def entry(self, parent):
         e = tk.Entry(parent, font=UI_FONT, width=10, justify=tk.CENTER, relief=tk.FLAT,
-                     highlightthickness=2, highlightbackground=EDGE, highlightcolor=PURPLE)
+                     bd=4, fg=INK, highlightthickness=1, highlightbackground=EDGE, highlightcolor=PURPLE)
         e.var = tk.StringVar(e)
         e.config(textvariable=e.var)
         e.var.trace_add("write", self.live)
@@ -84,16 +87,16 @@ class IceTable(tk.Frame):
             child.destroy()
         for row, name in enumerate(("", "Initial (M)", "Change (M)", "Equilibrium (M)")):
             tk.Label(self.cell(row, 0, BAR), text=name, bg=BAR, fg=INK,
-                     font=("Helvetica", 11, "bold")).pack(expand=True)
+                     font=font(11, "bold")).pack(expand=True)
         for i, c in enumerate(columns, 1):
             title = (f"{c.coefficient} " if c.coefficient > 1 else "") + c.species
             tk.Label(self.cell(0, i, BAR), text=title, bg=BAR, fg=PURPLE,
-                     font=("Helvetica", 12, "bold")).pack(expand=True)
+                     font=font(12, "bold")).pack(expand=True)
             change = tk.Label(self.cell(2, i, CARD), text=c.change, bg=CARD, fg=INK, font=UI_FONT)
             change.pack(expand=True)
             if not c.in_k:
                 for row in (1, 3):
-                    tk.Label(self.cell(row, i), text="not in K", bg=WHITE, fg="#6b7280").pack(expand=True)
+                    tk.Label(self.cell(row, i), text="not in K", bg=WHITE, fg=MUTED).pack(expand=True)
                 continue
             for row, boxes, old in ((1, self.initial, keep[0]), (3, self.final, keep[1])):
                 frame = self.cell(row, i)
@@ -102,7 +105,7 @@ class IceTable(tk.Frame):
                 box.pack()
                 box.bind("<KeyRelease>", lambda _e: self.preview())
                 boxes[c.species] = box
-            result = tk.Label(self.final[c.species].master, bg=WHITE, fg=PURPLE, font=("Helvetica", 11, "bold"))
+            result = tk.Label(self.final[c.species].master, bg=WHITE, fg=PURPLE, font=font(11, "bold"))
             result.pack()
             self.shown[c.species] = (change, result)
         self.preview()

@@ -5,7 +5,8 @@ from tkinter import ttk
 from engines import calc_engine as ce
 from engines.calc_engine import CONC, ENERGY, ENTROPY, LENGTH, MASS, PRES, TEMP, TIME, VOL
 from ui.panels.widgets import Debounce, FractionEq, Segmented
-from ui.theme import BAR, CARD, EDGE, HOVER, INK, PURPLE, UI_FONT
+from ui.theme import (CARD, EDGE, ERROR, ERROR_BG, INK, MUTED, NOTE, PURPLE, UI_FONT, WHITE, apply_theme, font,
+                      hairline)
 
 def F(key, label, kind="num", units=None, optional=False, choices=None):
     return dict(key=key, label=label, kind=kind, units=units, optional=optional, choices=choices)
@@ -652,7 +653,7 @@ def example_text(form):
     return "Example   " + "  ·  ".join(given) + "\nGives   " + "  |  ".join(filter(None, answer.split("\n")))
 
 
-BG, OK, BAD, BAD_BG = "#ffffff", EDGE, "#d11f1f", "#ffe3e3"
+BG, OK, BAD, BAD_BG = WHITE, EDGE, ERROR, ERROR_BG
 
 
 # (calculator, form) -> fraction card. Anything not listed keeps its list of boxes.
@@ -726,18 +727,22 @@ class ChemCalculatorsPanel(tk.Frame):
     def __init__(self, parent, open_acid_base=None):
         """open_acid_base: optional callback that shows the pH and titration panel."""
         super().__init__(parent, bg=BG, width=100, height=100)
+        apply_theme(self)
         self.grid_propagate(False)
         self.columnconfigure(0, weight=1)
         self.rowconfigure(1, weight=1)
-        tk.Label(self, text=self.title, bg=PURPLE, fg="white", anchor="w", padx=12,
-                 pady=6, font=("Helvetica", 13, "bold")).grid(row=0, column=0, columnspan=2, sticky="ew")
+        heading = tk.Frame(self, bg=BG)
+        heading.grid(row=0, column=0, columnspan=2, sticky="ew")
+        tk.Label(heading, text=self.title, bg=BG, fg=INK, anchor="w", padx=14,
+                 pady=8, font=font(13, "bold")).pack(fill=tk.X)
+        hairline(heading).pack(fill=tk.X)
         # everything below the title scrolls, so nothing is cut off in a short window
         view = tk.Canvas(self, bg=BG, highlightthickness=0, width=50, height=50)
         bar = ttk.Scrollbar(self, orient=tk.VERTICAL, command=view.yview)
         view.config(yscrollcommand=bar.set)
         view.grid(row=1, column=0, sticky="nsew")
         bar.grid(row=1, column=1, sticky="ns")
-        body = tk.Frame(view, bg=BG, padx=12, pady=6)
+        body = tk.Frame(view, bg=BG, padx=14, pady=8)
         window = view.create_window(0, 0, window=body, anchor="nw")
         body.columnconfigure(0, weight=1)
         body.bind("<Configure>", lambda _e: view.config(scrollregion=view.bbox("all")))
@@ -757,15 +762,14 @@ class ChemCalculatorsPanel(tk.Frame):
 
         def box(parent, values, command, **grid):
             combo = ttk.Combobox(parent, values=values, state="readonly", font=UI_FONT, width=14)
-            combo.grid(sticky="ew", padx=2, pady=2, **grid)
+            combo.grid(sticky="ew", padx=1, pady=3, **grid)
             combo.bind("<<ComboboxSelected>>", lambda _e: command())
             return combo
 
         self.category, self.tabs = tk.StringVar(), {}
         for i, name in enumerate(self.catalog):
-            tab = tk.Radiobutton(top, text=name, value=name, variable=self.category,
-                                 command=self.show_category, indicatoron=False, relief=tk.FLAT,
-                                 bg=BAR, fg=INK, selectcolor=HOVER, activebackground=HOVER, pady=4)
+            tab = ttk.Radiobutton(top, text=name, value=name, variable=self.category, takefocus=False,
+                                  command=self.show_category, style="Tab.Toolbutton")
             alone = i == len(self.catalog) - 1 and i % 3 == 0  # a single last box fills its row
             tab.grid(row=i // 3, column=i % 3, columnspan=3 if alone else 1, sticky="ew", padx=1, pady=1)
             self.tabs[name] = tab
@@ -773,46 +777,46 @@ class ChemCalculatorsPanel(tk.Frame):
         self.choice = box(top, [], self.show_calculator, row=len(self.tabs), column=0, columnspan=3)
         self.link = None
         if open_acid_base:
-            self.link = tk.Button(top, text="pH, buffers and titration →", command=open_acid_base,
-                                  relief=tk.FLAT, bg=CARD, fg=PURPLE)
+            self.link = ttk.Button(top, text="pH, buffers and titration →", command=open_acid_base,
+                                   takefocus=False)
             self.link.grid(row=len(self.tabs) + 1, column=0, columnspan=3, sticky="e")
         self.equation = FractionEq(body, bg=CARD, fg=PURPLE)
         self.equation.grid(sticky="ew", pady=6)
-        self.constant = tk.Label(body, bg=BG, fg=INK, wraplength=480)
+        self.constant = tk.Label(body, bg=BG, fg=MUTED, wraplength=480)
         self.constant.grid(sticky="ew")
         picks = tk.Frame(body, bg=BG)
         picks.grid(sticky="ew")
         picks.columnconfigure((1, 3), weight=1)
-        self.form_label = tk.Label(picks, text="Equation", bg=BG)
+        self.form_label = tk.Label(picks, text="Equation", bg=BG, fg=MUTED)
         self.form_label.grid(row=0, column=0)
         self.form_box = Segmented(picks, command=self.show_form)
         self.form_box.grid(row=0, column=1, sticky="ew", padx=4)
-        self.target_label = tk.Label(picks, text="Solve for", bg=BG)
+        self.target_label = tk.Label(picks, text="Solve for", bg=BG, fg=MUTED)
         self.target_label.grid(row=0, column=2, padx=(8, 0))
         self.target_box = box(picks, [], self.show_fields, row=0, column=3)
-        self.example = tk.Label(body, bg="#fff8e1", justify=tk.LEFT, anchor="w", padx=8, pady=5)
+        self.example = tk.Label(body, bg=NOTE, fg=MUTED, justify=tk.LEFT, anchor="w", padx=12, pady=8)
         self.example.grid(sticky="ew", pady=6)
-        tk.Button(body, text="Load example", command=self.load_example, relief=tk.FLAT,
-                  bg=CARD, fg=PURPLE).grid(sticky="e")
+        ttk.Button(body, text="Load example", command=self.load_example, takefocus=False).grid(
+            sticky="e", pady=(0, 6))
         self.form = tk.Frame(body, bg=BG)
         self.form.grid(sticky="ew")
         self.form.columnconfigure(1, weight=1)
-        summary = tk.Frame(body, bg=CARD)
-        summary.grid(sticky="ew")
+        summary = tk.Frame(body, bg=CARD, highlightthickness=1, highlightbackground=EDGE)
+        summary.grid(sticky="ew", pady=(8, 4))
         summary.columnconfigure(0, weight=1)
-        self.answer = tk.Label(summary, bg=CARD, fg=PURPLE, font=("Helvetica", 12, "bold"),
-                               justify=tk.LEFT, anchor="w", wraplength=420, padx=8, pady=5)
+        self.answer = tk.Label(summary, bg=CARD, fg=PURPLE, font=font(12, "bold"),
+                               justify=tk.LEFT, anchor="w", wraplength=420, padx=12, pady=8)
         self.answer.grid(row=0, column=0, sticky="ew")
-        tk.Button(summary, text="Copy", command=self.copy_answer, relief=tk.FLAT, bg=BAR,
-                  fg=INK).grid(row=0, column=1, sticky="ne", padx=4, pady=4)
+        ttk.Button(summary, text="Copy", command=self.copy_answer, style="Small.TButton",
+                   takefocus=False).grid(row=0, column=1, sticky="ne", padx=8, pady=8)
         self.table = ttk.Treeview(body, show="headings", height=3)
         self.table.grid(sticky="ew", pady=4)
         work = tk.Frame(body, bg=BG)
         work.grid(sticky="ew")
         work.columnconfigure(0, weight=1)
         self.output = tk.Text(work, height=8, width=20, wrap=tk.WORD, font=UI_FONT, bg=CARD,
-                              relief=tk.FLAT, padx=8, pady=6, highlightthickness=1,
-                              highlightbackground=EDGE, state=tk.DISABLED)
+                              relief=tk.FLAT, padx=12, pady=8, highlightthickness=1,
+                              highlightbackground=EDGE, highlightcolor=EDGE, state=tk.DISABLED)
         self.output.grid(row=0, column=0, sticky="ew")
         scroll = ttk.Scrollbar(work, orient=tk.VERTICAL, command=self.output.yview)
         scroll.grid(row=0, column=1, sticky="ns")
@@ -902,9 +906,9 @@ class ChemCalculatorsPanel(tk.Frame):
         return targets[self.target_box.current()] if targets else None
 
     def entry(self, parent, **grid):
-        e = tk.Entry(parent, font=UI_FONT, width=10, relief=tk.FLAT, highlightthickness=2,
+        e = tk.Entry(parent, font=UI_FONT, width=10, relief=tk.FLAT, bd=4, fg=INK, highlightthickness=1,
                      highlightbackground=OK, highlightcolor=PURPLE)
-        e.grid(sticky="ew", ipady=3, **grid)
+        e.grid(sticky="ew", **grid)
         e.var = tk.StringVar(e)
         e.config(textvariable=e.var)
         e.var.trace_add("write", self.live)
@@ -927,24 +931,24 @@ class ChemCalculatorsPanel(tk.Frame):
                 sides.grid(row=row, column=0, columnspan=3, sticky="ew")
                 sides.columnconfigure((0, 2), weight=1, uniform="side")
                 for col, name in ((0, "Reactants"), (2, "Products")):
-                    tk.Label(sides, text=name, bg=BG, anchor="w").grid(row=0, column=col, sticky="w")
-                tk.Label(sides, text="→", bg=BG, fg=PURPLE, font=("Helvetica", 18)).grid(row=1, column=1, padx=6)
+                    tk.Label(sides, text=name, bg=BG, fg=MUTED, anchor="w").grid(row=0, column=col, sticky="w")
+                tk.Label(sides, text="→", bg=BG, fg=PURPLE, font=font(18)).grid(row=1, column=1, padx=6)
                 self.inputs[f["key"]] = ([self.entry(sides, row=1, column=c) for c in (0, 2)], None)
                 row += 1
                 continue
-            tk.Label(self.form, text=f["label"], bg=BG, anchor="w").grid(row=row, column=0, sticky="w")
+            tk.Label(self.form, text=f["label"], bg=BG, fg=INK, anchor="w").grid(row=row, column=0, sticky="w")
             unit = None
             if f["kind"] == "choice" and len(f["choices"]) <= 4:
                 widget = Segmented(self.form, f["choices"])
                 widget.choice.trace_add("write", self.live)
-                widget.grid(row=row, column=1, columnspan=2, sticky="ew", padx=(8, 0), pady=2)
+                widget.grid(row=row, column=1, columnspan=2, sticky="ew", padx=(8, 0), pady=3)
             elif f["kind"] == "choice":
                 widget = ttk.Combobox(self.form, values=f["choices"], state="readonly", font=UI_FONT)
                 widget.current(0)
                 widget.bind("<<ComboboxSelected>>", self.live)
-                widget.grid(row=row, column=1, columnspan=2, sticky="ew", padx=(8, 0), pady=2)
+                widget.grid(row=row, column=1, columnspan=2, sticky="ew", padx=(8, 0), pady=3)
             else:
-                widget = self.entry(self.form, row=row, column=1, padx=(8, 0), pady=2)
+                widget = self.entry(self.form, row=row, column=1, padx=(8, 0), pady=3)
                 if f["units"]:
                     unit = ttk.Combobox(self.form, values=list(f["units"]), state="readonly", width=9)
                     unit.current(0)
@@ -990,7 +994,7 @@ class ChemCalculatorsPanel(tk.Frame):
             self.show("\n".join(result.steps), answer=result.answer + (f"\n({tag})" if tag else ""),
                       table=result.table)
 
-    def show(self, text, colour="#1f2933", answer="", table=()):
+    def show(self, text, colour=INK, answer="", table=()):
         self.answer.config(text=answer)
         self.answer.master.grid() if answer else self.answer.master.grid_remove()
         self.table.delete(*self.table.get_children())
@@ -999,8 +1003,9 @@ class ChemCalculatorsPanel(tk.Frame):
             for name in table[0]:
                 self.table.heading(name, text=name)
                 self.table.column(name, width=80, anchor="center")
-            for row in table[1:]:
-                self.table.insert("", tk.END, values=row)
+            self.table.tag_configure("odd", background=CARD)
+            for n, row in enumerate(table[1:]):
+                self.table.insert("", tk.END, values=row, tags=("odd",) if n % 2 else ())
             self.table.grid()
         else:
             self.table.grid_remove()

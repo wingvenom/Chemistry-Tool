@@ -15,7 +15,15 @@ from ui.theme import BOND_PX
 from ui.theme import PURPLE
 from ui.theme import AUTO_H
 from ui.theme import UI_FONT
+from ui.theme import ACTIVE_EDGE
+from ui.theme import EDGE
+from ui.theme import MUTED
+from ui.theme import STUDIO
 from ui.theme import canvas_image
+from ui.theme import font
+
+OUTLINE = "#2f2942"  # the rim round atoms and bonds
+BACKDROP_STEPS = 24  # enough for the bands not to show, few enough to redraw while spinning
 
 
 SQUARE_PLANAR = {("Pt", 2), ("Pt", 0), ("Pd", 2), ("Pd", 0), ("Au", 3), ("Au", 1),
@@ -193,7 +201,7 @@ class Viewer3DBase:
                 data()
             elif kind == "bond":
                 s, t, el, order = data
-                c.create_line(*s, *t, width=self.bond_width(scale, order) + 4, fill="#1c1430")
+                c.create_line(*s, *t, width=self.bond_width(scale, order) + 2, fill=OUTLINE)
                 c.create_line(*s, *t, width=self.bond_width(scale, order),
                               fill=BALL.get(el, "#9ca3af"), capstyle=tk.ROUND)
             else:
@@ -202,11 +210,11 @@ class Viewer3DBase:
                 if not r:
                     continue
                 c.create_oval(x - r, y - r, x + r, y + r,
-                              fill=BALL.get(els[data], "#9ca3af"), outline="#1c1430", width=2)
+                              fill=BALL.get(els[data], "#9ca3af"), outline=OUTLINE, width=1)
                 c.create_oval(x - r * 0.55, y - r * 0.6, x - r * 0.1, y - r * 0.15,
                               fill="white", outline="")
                 if els[data] not in BALL:  # name metals and other elements
-                    c.create_text(x, y, text=els[data], font=("Helvetica", 11, "bold"))
+                    c.create_text(x, y, text=els[data], font=font(11, "bold"))
 
 
 class Viewer3DTools(Viewer3DBase):
@@ -238,7 +246,7 @@ class Viewer3DTools(Viewer3DBase):
         def paint():
             if up:
                 self.c3d.create_polygon(*a, *(b + n), *(b - n), fill="#b45309",
-                                        outline="#1c1430", width=2)
+                                        outline=OUTLINE, width=1)
             else:
                 for k in range(1, 9):
                     t = k / 9
@@ -271,7 +279,7 @@ class Viewer3DTools(Viewer3DBase):
                     bx, by = p[0] + r * 0.75, p[1] - r * 0.75
                     c.create_oval(bx - 10, by - 10, bx + 10, by + 10, fill="white",
                                   outline=color, width=2)
-                    c.create_text(bx, by, text=label, fill=color, font=("Helvetica", 11, "bold"))
+                    c.create_text(bx, by, text=label, fill=color, font=font(11, "bold"))
 
                 items.append((pts[i, 2] + 0.8, "extra", ring))  # drawn in front of the atom
 
@@ -286,7 +294,7 @@ class Viewer3DTools(Viewer3DBase):
                 spot = screen[i] + np.array([0.42, -0.42]) * scale
                 items.append((pts[i, 2] + 0.4, "extra", lambda spot=spot, text=text:
                               c.create_text(*spot, text=text, fill=PURPLE,
-                                            font=("Helvetica", 16, "bold"))))
+                                            font=font(16, "bold"))))
             lone, rad = a.get("lp", 0), a.get("rad", 0)
             total = lone + rad
             if not total:
@@ -337,12 +345,26 @@ class Viewer3DStudio(Viewer3DTools):
         thick = 0.22 if self.style.get() == "Stick" else 0.16
         return max(2, scale * (thick if order == 1 else 0.09))
 
+    def backdrop(self, x0, y0, wide, tall):
+        """Soft top-to-bottom studio shade behind one panel. Plain rectangles, so the picture and
+        GIF exports show it too."""
+        top, bottom = ([int(shade[i:i + 2], 16) for i in (1, 3, 5)] for shade in STUDIO)
+        for n in range(BACKDROP_STEPS):
+            t = n / (BACKDROP_STEPS - 1)
+            fill = "#%02x%02x%02x" % tuple(round(a + (b - a) * t) for a, b in zip(top, bottom))
+            self.c3d.create_rectangle(x0, y0 + tall * n / BACKDROP_STEPS, x0 + wide,
+                                      y0 + tall * (n + 1) / BACKDROP_STEPS, fill=fill, outline="")
+
     def draw_3d(self):
         c = self.c3d
         c.delete("all")
         w, h = c.winfo_width(), c.winfo_height()
-        c.create_text(w / 2, h - 16, fill=PURPLE, font=UI_FONT,
-                      text="Drag to rotate, scroll to zoom")
+        columns, rows = 2 if self.split > 1 else 1, 2 if self.split > 2 else 1
+        for k in range(columns * rows):
+            self.backdrop((k % columns) * w / columns, (k // columns) * h / rows, w / columns, h / rows)
+        if not self.recording:
+            c.create_text(w - 10, h - 8, fill=MUTED, font=font(8), anchor="se",
+                          text="Drag to rotate, scroll to zoom")
         if self.mol3d is None:
             return
         frags = [list(f) for f in Chem.GetMolFrags(self.mol3d)]
@@ -359,15 +381,15 @@ class Viewer3DStudio(Viewer3DTools):
         for k, ids in enumerate(chosen):
             x0, y0 = (k % 2) * wide, (k // 2) * tall
             if ids is None:
-                c.create_text(x0 + wide / 2, y0 + tall / 2, fill=PURPLE, font=UI_FONT,
+                c.create_text(x0 + wide / 2, y0 + tall / 2, fill=MUTED, font=UI_FONT,
                               text="Click a molecule in 2D")
             else:
                 self.rot = self.rots[k]
                 self.paint_3d(ids, x0, y0, wide, tall)
                 name = c.create_text(x0 + wide / 2, y0 + tall - 28, anchor="s",
-                                     width=max(80, wide - 24), fill=PURPLE, justify=tk.CENTER,
+                                     width=max(80, wide - 24), fill=INK, justify=tk.CENTER,
                                      text=self.namer.name_for(self.mol3d, ids),
-                                     font=("Helvetica", 12, "bold"))
+                                     font=font(12, "bold"))
                 notes = []  # analysis lines that sit just above the name
                 if self.show_chiral:
                     mol, centers = self.stereo()
@@ -377,18 +399,17 @@ class Viewer3DStudio(Viewer3DTools):
                 if notes:
                     c.create_text(x0 + wide / 2, c.bbox(name)[1] - 3 if c.bbox(name)
                                   else y0 + tall - 28, anchor="s", width=max(80, wide - 24),
-                                  text="\n".join(notes), fill=INK, justify=tk.CENTER,
-                                  font=("Helvetica", 11))
+                                  text="\n".join(notes), fill=MUTED, justify=tk.CENTER,
+                                  font=UI_FONT)
             if self.split > 1 and not self.recording:
                 c.create_text(x0 + wide - 14, y0 + 14, text=str(k + 1),
-                              fill=PURPLE, font=UI_FONT)
+                              fill=PURPLE if k == self.active else MUTED, font=font(9, "bold"))
         if self.split > 1 and not self.recording:  # plus-shaped dividers and the active panel
-            c.create_line(wide, 0, wide, h, fill="#4b5563", width=2)
+            c.create_line(wide, 0, wide, h, fill=EDGE, width=1)
             if self.split > 2:
-                c.create_line(0, tall, w, tall, fill="#4b5563", width=2)
+                c.create_line(0, tall, w, tall, fill=EDGE, width=1)
             x0, y0 = (self.active % 2) * wide, (self.active // 2) * tall
-            c.create_rectangle(x0 + 3, y0 + 3, x0 + wide - 3, y0 + tall - 3,
-                               outline="#60a5fa")
+            c.create_rectangle(x0 + 3, y0 + 3, x0 + wide - 3, y0 + tall - 3, outline=ACTIVE_EDGE)
 
     def set_panels(self, count):
         self.split, self.active = count, count - 1
