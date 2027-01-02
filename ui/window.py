@@ -18,6 +18,7 @@ from engines import stereochemistry
 from ui.panels import conformers
 from ui.panels.acid_base import AcidBasePanel
 from ui.panels.chem_calculators import ChemCalculatorsPanel
+from ui.panels.lab import LabPanel
 from engines.naming import NameLookup
 from ui.theme import ELEMENTS
 from ui.theme import INK
@@ -51,6 +52,7 @@ from ui.theme import mark_active
 from ui.editor2d import Editor2DBase, Editor2DTools, Editor2DStudio
 from ui.dialogs.disclaimer import show_review
 from ui.editor_extras import Editor2DExtras
+from ui.widgets.timers import TimerBoard, clock
 from ui.viewer3d import Viewer3DBase, Viewer3DTools, Viewer3DStudio, turn
 
 
@@ -473,7 +475,7 @@ class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
         """Tint the toolbar buttons whose overlay or panel is switched on."""
         shown = lambda frame: frame is not None and bool(frame.winfo_manager())
         on = {"aromatic": self.show_aromatic, "chiral": self.show_chiral,
-              "calc": shown(self.calc_panel), "acid": shown(self.acid_panel),
+              "calc": shown(self.calc_panel), "acid": shown(self.acid_panel), "lab": shown(self.lab_panel),
               "chair": shown(self.conf_panel), "ptable": shown(self.ptable),
               "3d": shown(self.right_half)}
         for key, state in on.items():
@@ -499,7 +501,7 @@ class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
         self.canvas_size, self.view_zoom = None, 1.0
         self.ptable = None
         self.conf_panel = self.conf_sash = None
-        self.calc_panel = self.acid_panel = None
+        self.calc_panel = self.acid_panel = self.lab_panel = None
 
         apply_theme(root)
         root.config(bg=CARD)
@@ -557,6 +559,8 @@ class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
               "d 14 16 17 19", self.toggle_calculators, "Chemistry calculators (replaces the 3D side)"),
              ("acid", "l 9 3 15 3; l 10 3 10 9; l 14 3 14 9; l 10 9 4 21; l 14 9 20 21; l 4 21 20 21; l 7 15 17 15",
               self.toggle_acid_base, "Acids and bases (replaces the 3D side)"),
+             ("lab", "l 7 2 17 2; l 9 2 9 18 10 21 12 22 14 21 15 18 15 2; l 9 12 15 12; d 11 15 13 17",
+              self.toggle_lab, "Lab: bench calculators, graphs, calibration, safety and timers (replaces the 3D side)"),
              ("chair", conformers.icon_spec(), self.toggle_conformers,
               "Chair conformations: ring flip, axial/equatorial and A-values"),
              ("ptable", None, self.toggle_ptable, "Open or close the periodic table panel")),
@@ -575,6 +579,15 @@ class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
                 self.action_buttons[key] = b
         self.icon_button(bar, "o 3 3 21 21; l 12 11 12 17; d 10.7 6 13.3 8.6", lambda: show_review(self.root),
                          "Disclaimer and About", 32).pack(side=tk.RIGHT)
+        # the next timer to finish, shown whichever panel is open
+        self.timers = TimerBoard(root)
+        self.timer_chip = tk.Label(bar, bg=ACTIVE, fg=PURPLE, font=font(9, "bold"), padx=8, pady=3, cursor="hand2")
+        self.timer_chip.bind("<Button-1>", lambda _e: self.open_timers())
+        self.add_tip(self.timer_chip, "Open the timers")
+        self.timers.watchers.append(self.show_timer_chip)
+        root.protocol("WM_DELETE_WINDOW", self.close_app)
+        if root.tk.call("tk", "windowingsystem") == "aqua":
+            root.createcommand("::tk::mac::Quit", self.close_app)
 
         self.status = tk.Label(root, anchor="w", bg=CARD, fg=MUTED, font=UI_FONT, padx=12, pady=3)
         self.status.pack(side=tk.BOTTOM, fill=tk.X)
@@ -870,7 +883,7 @@ class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
 
     def side_panels(self):
         """Whatever can fill the right-hand side, keyed by name (unopened ones are None)."""
-        return {"3d": self.right_half, "calc": self.calc_panel, "acid": self.acid_panel}
+        return {"3d": self.right_half, "calc": self.calc_panel, "acid": self.acid_panel, "lab": self.lab_panel}
 
     def side_open(self):
         return any(f is not None and f.winfo_manager() for f in self.side_panels().values())
@@ -915,8 +928,9 @@ class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
             self.show_side("3d")  # closing a panel brings 3D back
             return
         if frame is None:
-            cls = {"calc": ChemCalculatorsPanel, "acid": AcidBasePanel}[name]
-            extra = {"open_acid_base": self.toggle_acid_base} if name == "calc" else {"source": self}
+            cls = {"calc": ChemCalculatorsPanel, "acid": AcidBasePanel, "lab": LabPanel}[name]
+            extra = {"calc": {"open_acid_base": self.toggle_acid_base}, "acid": {"source": self},
+                     "lab": {"source": self, "board": self.timers}}[name]
             setattr(self, name + "_panel", cls(self.right_half.master, **extra))
         self.show_side(name)
 
@@ -925,6 +939,35 @@ class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
 
     def toggle_acid_base(self):
         self.toggle_panel("acid")
+
+    def toggle_lab(self):
+        self.toggle_panel("lab")
+
+    # ---------- timers ----------
+    def show_timer_chip(self):
+        timer = self.timers.next_up()
+        if timer is None:
+            self.timer_chip.pack_forget()
+            return
+        name = timer.name if len(timer.name) <= 12 else timer.name[:11] + "…"
+        name = f"{name}  " if self.root.winfo_width() > 960 else ""  # a small window only has room for the time
+        self.timer_chip.config(text=name + clock(timer.left() + 0.999))
+        if not self.timer_chip.winfo_manager():
+            self.timer_chip.pack(side=tk.RIGHT, padx=8)
+
+    def open_timers(self):
+        if self.lab_panel is None or not self.lab_panel.winfo_manager():
+            self.toggle_lab()
+        self.lab_panel.show_view("timer")
+
+    def close_app(self):
+        """Closing stops the timers, so ask first if any are running."""
+        busy = self.timers.busy()
+        if busy:
+            what = f"“{busy[0].name}” is" if len(busy) == 1 else f"{len(busy)} timers are"
+            if not messagebox.askyesno("Timers are running", f"{what} still running and will stop if you quit. Quit anyway?"):
+                return
+        self.root.destroy()
 
     def toggle_ptable(self, retry=True):
         if self.ptable and self.ptable.winfo_manager():
@@ -974,7 +1017,7 @@ class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
     # ---------- selected window, Ctrl+S, SMILES ----------
     def window_frames(self):
         frames = {"2d": self.left_half, "3d": self.right_half, "chair": self.conf_panel,
-                  "ptable": self.ptable, "calc": self.calc_panel, "acid": self.acid_panel}
+                  "ptable": self.ptable, "calc": self.calc_panel, "acid": self.acid_panel, "lab": self.lab_panel}
         return {k: f for k, f in frames.items() if f is not None}
 
     def select_window(self, name):
@@ -1003,21 +1046,28 @@ class Studio(Editor2DExtras, Sketcher, Editor2DStudio, Viewer3DStudio):
             self.conf_panel.save_picture(self.conf_panel.last_side)
         elif self.window_selected == "ptable" and self.ptable and self.ptable.winfo_manager():
             self.save(self.ptable.canvas)
+        elif self.window_selected == "lab" and self.lab_panel.winfo_manager() and self.lab_panel.current_plot():
+            self.save(self.lab_panel.current_plot())
         else:
             self.save(self.c2d)
 
-    def show_smiles(self):
+    def selected_smiles(self):
+        """SMILES of the molecule in the active 3D panel, else of the whole drawing. "" if unreadable."""
         mol, _ = self.stereo()
         if mol is None:
-            self.status.config(text="Can't read the drawing yet, so there's no SMILES to show.")
-            return
+            return ""
         view = self.views[self.active]
         index = next((i for i, a in enumerate(self.atoms) if a is view), None)
         if index is not None:  # the molecule shown in the active 3D panel
             ids = next(f for f in Chem.GetMolFrags(mol) if index in f)
-            smiles = Chem.MolFragmentToSmiles(mol, atomsToUse=list(ids))
-        else:  # nothing picked yet: everything on the canvas
-            smiles = Chem.MolToSmiles(mol)
+            return Chem.MolFragmentToSmiles(mol, atomsToUse=list(ids))
+        return Chem.MolToSmiles(mol)  # nothing picked yet: everything on the canvas
+
+    def show_smiles(self):
+        if self.stereo()[0] is None:
+            self.status.config(text="Can't read the drawing yet, so there's no SMILES to show.")
+            return
+        smiles = self.selected_smiles()
         self.entry.delete(0, tk.END)
         self.entry.insert(0, smiles)
         self.status.config(text=f"SMILES: {smiles}")

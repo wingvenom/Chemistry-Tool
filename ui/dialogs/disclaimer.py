@@ -54,12 +54,18 @@ SECTIONS = [
         "When the 3D view is open, the structure you draw is sent to PubChem to look up its "
         "name.",
         "Opening an element or compound article requests it from Wikipedia.",
+        "The Lab panel's safety lookup sends the name, CAS number or structure to PubChem only when "
+        "you press Look up or Use my drawing. Its other links open websites in your browser.",
         "Do not draw confidential or unpublished structures while connected to the internet.",
     ]),
     ("Lab safety and liability", [
         "Follow your institution's Environmental Health and Safety (EHS) rules, the Safety "
         "Data Sheets (SDS) and your supervisor's guidance.",
         "Never run a reaction, mix chemicals or prepare a solution based only on this app.",
+        "Hazard information shown in the Lab panel comes from PubChem and may be incomplete or out of "
+        "date. Finding nothing does not mean a chemical is safe. Use the SDS for your product.",
+        "Bench timers stop when the app closes and can be missed if sound is off. Do not rely on them "
+        "alone for anything safety-critical.",
         "The software is provided \"as is\", without warranty of any kind, express or implied. "
         "You use it at your own risk.",
         "To the extent the law allows, the authors are not liable for any damage, injury, loss "

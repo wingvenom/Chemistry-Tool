@@ -723,6 +723,7 @@ def work_lines(steps):
 
 class ChemCalculatorsPanel(tk.Frame):
     title, catalog, cards = "Chemistry calculators", CALCULATORS, CARDS
+    widgets = {}  # (calculator, form) -> a card class taking (parent, panel), for panels that bring their own
 
     def __init__(self, parent, open_acid_base=None):
         """open_acid_base: optional callback that shows the pH and titration panel."""
@@ -851,7 +852,8 @@ class ChemCalculatorsPanel(tk.Frame):
         self.hidden = []
         formula = self.cards.get((self.choice.get(), self.current["name"]))
         kind = TABLES.get((self.choice.get(), self.current["name"]))
-        if not formula and not kind:
+        own = self.widgets.get((self.choice.get(), self.current["name"]))
+        if not formula and not kind and not own:
             return
         from ui.widgets.fraction_card import FractionCard, SolubilityCard
         from ui.widgets.ice_table import IceTable
@@ -864,7 +866,9 @@ class ChemCalculatorsPanel(tk.Frame):
             self.target_box.grid_remove()
         for widget in self.hidden:
             widget.grid_remove()
-        if kind == "ice":
+        if own:
+            self.card = own(self.body, self)
+        elif kind == "ice":
             self.card = IceTable(self.body)
         elif formula == "ksp":
             self.card = SolubilityCard(self.body)
