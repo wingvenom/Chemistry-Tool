@@ -78,6 +78,10 @@ def waste(v):
     return f"E-factor: {g(e)}\n{g(e)} g of waste for each gram of product"
 
 
+def extraction(v):
+    return lab.extraction(v["k"], v["vw"], v["vs"], v["n"], v["m"]).answer
+
+
 LEVEL = F("level", "Confidence", "choice", choices=["95 %", "90 %", "99 %"])
 DATA = F("data", "Values", "text")
 SPREAD = "12.6, 11.9, 13.0, 12.7, 12.5"
@@ -157,6 +161,11 @@ CATALOG = {
         "E-factor": [Form("E-factor", "E = waste ÷ product", [
             F("inputs", "Everything used, g (list)", "text"), F("product", "Product, g")], waste,
             {"inputs": "5.0, 7.2, 40", "product": "6.1"})],
+        "Extraction": [Form("Extraction", "fraction left each time = Vw ÷ (Vw + K·Vs)", [
+            F("k", "K (solvent : water)"), F("vw", "Water, Vw", units=VOL, dropdown=True),
+            F("vs", "Solvent in all", units=VOL, dropdown=True), F("n", "Split into how many"),
+            F("m", "Amount to start, g (optional)", optional=True)], extraction,
+            {"k": "4", "vw": ("100", "mL"), "vs": ("100", "mL"), "n": "2"})],
         **reuse("Light and lab", "Retention factor"),
     },
     "Statistics": {
@@ -185,6 +194,8 @@ MEANING = {
                     "by-products. It ignores yield and solvent.",
     "E-factor": "Grams of waste for each gram of product you really got. 0 is perfect. Count everything used, solvents too "
                 "(water is often left out).",
+    "Extraction": "K is the concentration in the solvent divided by the concentration in the water, once they have settled. Vs is the "
+                  "solvent used each time.",
     "Outliers": "Tests whether one odd value is far enough from the rest to leave out. Use either test once, not over and over.",
     "t-test": "Tests whether a difference is bigger than the scatter would explain. A small p means it probably isn't chance.",
     "Concentrated reagent": "For bottles labelled in % by mass, such as 37 % HCl.",

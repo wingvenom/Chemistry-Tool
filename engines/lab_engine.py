@@ -938,3 +938,46 @@ def doubles_back(x) -> bool:
     turns = int((np.sign(steps[1:]) != np.sign(steps[:-1])).sum())
     back = min(steps[steps > 0].sum(), -steps[steps < 0].sum())
     return 0 < turns <= len(x) / 5 and back > 0.2 * (x.max() - x.min())
+
+
+# ---------- extraction ----------
+@dataclass(frozen=True)
+class Extraction:
+    answer: str
+    left: float      # fraction left after all the portions
+    left_one: float  # fraction left after one extraction with all the solvent
+    steps: tuple[str, ...]
+    table: tuple[tuple[str, ...], ...]
+
+
+def extraction(k: float, water: float, solvent: float, portions: float, amount: float | None = None) -> Extraction:
+    """Split `solvent` litres into equal portions and extract `water` litres with each. k = C(solvent) / C(water)."""
+    for value, name in ((k, "K"), (water, "The volume of water"), (solvent, "The volume of solvent")):
+        if not (math.isfinite(value) and value > 0):
+            raise ValueError(f"{name} must be above zero.")
+    if portions != portions or not 1 <= portions <= 50 or portions != int(portions):
+        raise ValueError("The number of portions must be a whole number from 1 to 50.")
+    if amount is not None and not (math.isfinite(amount) and amount > 0):
+        raise ValueError("The starting amount must be above zero.")
+    n, each = int(portions), solvent / int(portions)
+    one, once = water / (water + k * solvent), water / (water + k * each)
+    left = once ** n
+
+    def ml(x):
+        return f"{1000 * x:.4g} mL"
+
+    def percent(x):
+        return f"{100 * x:.3g} %" + (f" ({amount * x:.4g} g)" if amount is not None else "")
+
+    steps = [f"Left, all at once = {1000 * water:.4g} ÷ ({1000 * water:.4g} + {k:.4g} × {1000 * solvent:.4g}) = {one:.4g}"]
+    if n > 1:
+        steps += [f"Left by each {ml(each)} = {1000 * water:.4g} ÷ ({1000 * water:.4g} + {k:.4g} × {1000 * each:.4g}) = {once:.4g}",
+                  f"Left after {n} = ({once:.4g})^{n} = {left:.4g}"]
+        steps.append(f"Several small extractions beat one large one. However many portions you use, {solvent * 1000:.4g} mL can't leave less than "
+                     f"{100 * math.exp(-k * solvent / water):.3g} %.")
+    answer = [f"One extraction with {ml(solvent)}: {percent(one)} left"]
+    if n > 1:
+        answer.append(f"{n} extractions with {ml(each)}: {percent(left)} left")
+    answer.append(f"Extracted: {percent(1 - left)}")
+    rows = [(str(i), f"{100 * once ** i:.3g}", f"{100 * (1 - once ** i):.3g}") for i in range(1, n + 1)]
+    return Extraction("\n".join(answer), left, one, tuple(steps), (("After", "% left", "% extracted"), *rows))

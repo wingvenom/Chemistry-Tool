@@ -215,6 +215,26 @@ def empirical_formula(amounts: dict[str, float], *, percent: bool = False,
     return EmpiricalResult(_hill(counts), counts, mass, molecular)
 
 
+def percent_composition(formula: str) -> list[tuple[str, int, float, float]]:
+    """(element, atoms, grams in one mole, mass %) for each element, in the order written."""
+    counts, _ = parse_formula(formula)
+    if not counts:
+        raise ValueError("Type a formula.")
+    total = sum(_TABLE.GetAtomicWeight(el) * n for el, n in counts.items())
+    return [(el, n, n * _TABLE.GetAtomicWeight(el), 100 * n * _TABLE.GetAtomicWeight(el) / total) for el, n in counts.items()]
+
+
+# ---------- optical rotation ----------
+def enantiomeric_excess(measured: float, pure: float) -> tuple[float, float]:
+    """(% ee, % of the major enantiomer). A negative ee means the mirror image of the reference is in excess."""
+    if not pure:
+        raise ValueError("The rotation of the pure enantiomer can't be zero.")
+    ee = 100 * measured / pure
+    if abs(ee) > 100 * (1 + 1e-9):
+        raise ValueError("A mixture can't rotate light more than the pure enantiomer. Check the two values.")
+    return ee, (100 + abs(ee)) / 2
+
+
 # ---------- net ionic ----------
 _CATIONS = {"H": (1,), "Li": (1,), "Na": (1,), "K": (1,), "NH4": (1,), "Ag": (1,), "Mg": (2,),
             "Ca": (2,), "Sr": (2,), "Ba": (2,), "Zn": (2,), "Ni": (2,), "Cu": (2,), "Pb": (2,),
@@ -1095,6 +1115,13 @@ def spontaneity(dg: float) -> str:
 # (calculator, form) -> the formula with {input} slots. An unknown keeps its symbol.
 TEMPLATES = {
     ("Equation balancer", "Balance"): "{eq}: choose coefficients so every element and the charge match",
+    ("Percent composition", "Percent composition"): "work out the mass of each element in one mole of {formula}, then its share of the molar mass",
+    ("Solubility and pH", "Hydroxide"): "Ksp = {ksp} for {salt}, with [OH⁻] fixed by pH {ph}",
+    ("Solubility and pH", "Salt of a weak acid"): "Ksp = {ksp} for {salt}, whose anion partly picks up H⁺ at pH {ph}",
+    ("Complex ion solubility", "Complex ion"): "Ksp = {ksp} for {salt}, in {c} M {ligand}",
+    ("Optical rotation", "Specific rotation"): "{sr} = {obs} ÷ ({l} dm × {c} g/mL)",
+    ("Optical rotation", "Enantiomeric excess"): "% ee = 100 × {obs} ÷ {pure}",
+    ("Extraction", "Extraction"): "K = {k}, {vw} L of water, {vs} L of solvent in {n} portion(s)",
     ("Net ionic equation", "Net ionic"): "{eq}: split soluble strong electrolytes, cancel spectators",
     ("Empirical formula", "From composition"): "{data} ({basis}): moles = amount ÷ atomic mass",
     ("Mole ratios", "Mole ratios"): "{amount} {amount_unit} {known} × coefficient ratio from {eq}",
@@ -1268,9 +1295,41 @@ def _extra(calc: str, form: str, v: dict) -> tuple[list[str], tuple, dict]:
             joined = redox.cell(redox.find(v["a"]), redox.find(v["b"]))
             steps = [*joined.steps, *joined.notes, f"E° values: {redox.SOURCE}"]
             meta["tag"] = joined.verdict
+    elif calc == "Percent composition":
+        rows = percent_composition(v["formula"])
+        table = (("Element", "Atoms", "g in 1 mol", "Mass %"), *((el, str(n), f"{m:.3f}", f"{p:.2f}") for el, n, m, p in rows))
+        total = sum(m for _, _, m, _ in rows)
+        steps = [f"Molar mass = {' + '.join(f'{m:.3f}' for _, _, m, _ in rows)} = {total:.3f} g/mol",
+                 *(line for el, n, m, p in rows for line in (f"{el}: {n} × {_n(m / n)} = {m:.3f} g",
+                                                             f"% {el} = 100 × {m:.3f} ÷ {total:.3f} = {p:.2f} %"))]
+    elif form == "Enantiomeric excess":
+        ee, major = enantiomeric_excess(v["obs"], v["pure"])
+        steps = [f"Major enantiomer = (100 + {_n(abs(ee))}) ÷ 2 = {_n(major)} %", f"Minor enantiomer = 100 − {_n(major)} = {_n(100 - major)} %",
+                 "This assumes the rotation is in proportion to the ee, measured at the same temperature, wavelength and solvent."]
+    elif calc in ("Salt solution", "Solubility and pH", "Complex ion solubility"):
+        found = aqueous_result(calc, form, v)
+        steps = list(found.steps)
+        if found.verdict:
+            meta["tag"] = found.verdict
+    elif calc == "Extraction":
+        from engines import lab_engine
+        found = lab_engine.extraction(v["k"], v["vw"], v["vs"], v["n"])
+        steps, table = list(found.steps), found.table
     elif calc in ("Enthalpy of reaction", "Heating curve", "Phase diagram"):
         steps, meta = _thermo(calc, form, v)
     return steps, table, meta
+
+
+def aqueous_result(calc: str, form: str, v: dict):
+    """The engines.aqueous result for values typed into the plain boxes."""
+    from engines import aqueous  # here, because it uses this module
+    if calc == "Salt solution":
+        return aqueous.salt_ph(v["acid"], v["base"], v["c"])
+    if calc == "Complex ion solubility":
+        return aqueous.complex_solubility(v["salt"], v["ksp"], v["ligand"], v["c"], v["kf"], v["p"])
+    if form == "Hydroxide":
+        return aqueous.hydroxide_solubility(v["salt"], v["ksp"], v["ph"])
+    return aqueous.weak_salt_solubility(v["salt"], v["ksp"], v["ph"], v["pkas"] or "")
 
 
 def thermo_result(form: str, v: dict):
@@ -1430,6 +1489,8 @@ FORMULAS = {
     "planck": _power([_s("e", "E", "J"), _s("f", "ν", "Hz")], [1, -1], H, top="h"),
     "photon": _power([_s("e", "E", "J"), _s("w", "λ", LENGTH)], [1, 1], H * C_LIGHT, top="h × c"),
     "wave": _power([_s("w", "λ", LENGTH), _s("f", "ν", "Hz")], [1, 1], C_LIGHT, top="c"),
+    "rotation": _power([_s("sr", "[α]", "°", True), _s("obs", "α", "°", True), _s("l", "l", {"dm": (1, 0), "cm": (0.1, 0)}),
+                        _s("c", "c", {"g/mL": (1, 0), "g/100 mL": (0.01, 0), "g/L": (1e-3, 0), "mg/mL": (1e-3, 0)})], [1, -1, 1, 1]),
     "rf": _power([_s("rf", "Rf"), _s("spot", "spot", "cm"), _s("front", "solvent", "cm")], [1, -1, 1]),
     "half_first": _power([_s("th", "t½", TIME), _s("k", "k", _RATE_UNIT)], [1, 1], math.log(2), top="ln 2"),
     "half_zero": _power([_s("th", "t½", TIME), _s("k", "k (M/s)", "M/s"), _s("a0", "[A]₀", CONC)], [1, 1, -1], 0.5,

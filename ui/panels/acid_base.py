@@ -2,12 +2,13 @@
 import tkinter as tk
 from tkinter import ttk
 
+from engines import aqueous
 from engines import calc_engine as ce
 from engines import phpka
 from ui.panels.chem_calculators import BG
 from ui.panels.pka_inspector import PkaInspector
 from ui.panels.chem_calculators import (CALCULATORS, CARDS, CONC, VOL, ChemCalculatorsPanel, F, Form,
-                                       g)
+                                       g, in_water)
 from ui.panels.titration import TitrationView
 from ui.widgets.flow import tile
 
@@ -98,6 +99,11 @@ CATALOG = {
     "pH and species": {
         "Strong acid or base": forms_for("Strong acid or base"),
         "Weak acid or base": forms_for("Weak acid or base"),
+        "Salt solution": [Form("pH", "the ion of a weak acid or base reacts with water", [
+            F("acid", "Parent acid", "choice", choices=[aqueous.STRONG_ACID, *aqueous.ACIDS]),
+            F("base", "Parent base", "choice", choices=[aqueous.STRONG_BASE, *aqueous.BASES]),
+            F("c", "Salt concentration", units=CONC)], in_water("Salt solution", "pH"),
+            {"acid": "CH3COOH", "base": "Strong base", "c": "0.10"})],
         "Species fractions": forms_for("Species fractions") + [
             Form("All species", "fraction of each protonation state at a pH", [
                 F("ph", "pH"), F("p1", "pKa1"), F("p2", "pKa2 (optional)", optional=True),

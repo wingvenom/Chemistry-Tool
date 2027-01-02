@@ -12,8 +12,9 @@ from ui.theme import (CARD, EDGE, ERROR, ERROR_BG, INK, MUTED, NOTE, PURPLE, UI_
 from ui.widgets.flow import Choices, fit, tile
 
 
-def F(key, label, kind="num", units=None, optional=False, choices=None):
-    return dict(key=key, label=label, kind=kind, units=units, optional=optional, choices=choices)
+def F(key, label, kind="num", units=None, optional=False, choices=None, dropdown=False):
+    """dropdown: show the units as a dropdown even on a panel that turns short lists into buttons."""
+    return dict(key=key, label=label, kind=kind, units=units, optional=optional, choices=choices, dropdown=dropdown)
 
 
 def Form(name, equation, fields, solve, example, targets=None):
@@ -385,6 +386,22 @@ def reaction_heat(form):
     return solve
 
 
+def in_water(calc, form):
+    return lambda v: ce.aqueous_result(calc, form, v).answer
+
+
+def composition(v):
+    rows = ce.percent_composition(v["formula"])
+    sample = v["sample"]
+    return "\n".join(f"{el}: {p:.2f} %" + (f" = {g(sample * p / 100)} g" if sample is not None else "") for el, _, _, p in rows)
+
+
+def excess(v):
+    ee, major = ce.enantiomeric_excess(v["obs"], v["pure"])
+    which = "racemic, or no excess" if not ee else "the same enantiomer as the reference" if ee > 0 else "the reference's mirror image"
+    return f"{g(abs(ee))} % ee\nRatio {g(major)}:{g(100 - major)}\nIn excess: {which}" if ee else f"0 % ee\nRatio 50:50\n{which.capitalize()}"
+
+
 def heating_curve(v):
     return phases.heating(v["m"], round(v["t1"] - 273.15, 9), round(v["t2"] - 273.15, 9)).answer
 
@@ -414,6 +431,9 @@ CALCULATORS = {
             F("data", "Elements", "text"), F("basis", "Values are", "choice", choices=["mass %", "grams"]),
             F("mm", "Molar mass, g/mol (optional)", optional=True)], empirical,
             {"data": "C=40, H=6.7, O=53.3", "mm": "180.16"})],
+        "Percent composition": [Form("Percent composition", "mass % = 100 × atoms × atomic mass ÷ molar mass", [
+            F("formula", "Formula", "text"), F("sample", "Sample mass, g (optional)", optional=True)], composition,
+            {"formula": "H2O"})],
         "Net ionic equation": [Form("Net ionic", "cancel the spectator ions", [EQ], net_ionic,
                                     {"eq": ("AgNO3 + NaCl", "AgCl + NaNO3")})],
     },
@@ -496,6 +516,17 @@ CALCULATORS = {
                  {"salt": "CaF2", "ksp": "3.9e-11"}),
             Form("Find Ksp", "Ksp = [cation]ᵐ[anion]ⁿ", [SALT,
                  F("s", "Solubility", units=["M", "g/L"])], ksp, {"salt": "CaF2", "s": "2.1e-4"})],
+        "Solubility and pH": [
+            Form("Hydroxide", "s = Ksp ÷ [OH⁻]ⁿ", [F("salt", "Hydroxide", "text"), F("ksp", "Ksp (no units)"),
+                 F("ph", "pH it is held at")], in_water("Solubility and pH", "Hydroxide"),
+                 {"salt": "Mg(OH)2", "ksp": "5.6e-12", "ph": "9"}),
+            Form("Salt of a weak acid", "Ksp = [cation]ᵐ(fraction not holding H⁺ × [anion])ⁿ", [SALT, F("ksp", "Ksp (no units)"),
+                 F("ph", "pH it is held at"), F("pkas", "pKa values (optional)", "text", optional=True)],
+                 in_water("Solubility and pH", "Salt of a weak acid"), {"salt": "CaF2", "ksp": "3.9e-11", "ph": "2"})],
+        "Complex ion solubility": [Form("Complex ion", "K = Ksp·Kf", [SALT, F("ksp", "Ksp (no units)"),
+            F("ligand", "Ligand", "text"), F("c", "Ligand added", units=CONC), F("kf", "Kf (optional)", optional=True),
+            F("p", "Ligands per ion (optional)", optional=True)], in_water("Complex ion solubility", "Complex ion"),
+            {"salt": "AgCl", "ksp": "1.8e-10", "ligand": "NH3", "c": "1.0", "kf": "1.7e7", "p": "2"})],
         "Kp and Kc": [Form("Kp/Kc", "Kp = Kc·(RT)^Δn", [F("kp", "Kp"), F("kc", "Kc"),
             F("dn", "Δn (moles of gas)"), TT], kp_kc, {"kc": "0.5", "dn": "-2", "t": "500"}, ["kp", "kc"])],
         "Q vs K": [Form("From concentrations", "compare Q with K", [EQ, F("conc", "Concentrations, M", "text"),
@@ -659,6 +690,14 @@ CALCULATORS = {
               {"w": "532"}, ce.H * ce.C_LIGHT),
             P("c = λν", "c = λ·ν", [("w", "λ", LENGTH, 1, "m"), ("f", "ν, Hz", None, 1, "Hz")],
               {"f": "5.00e14"}, ce.C_LIGHT)],
+        "Optical rotation": [
+            P("Specific rotation", "[α] = α ÷ (l·c)", [("sr", "[α], °", None, 1, "°"), ("obs", "Observed α, °", None, -1, "°"),
+              ("l", "Path length", {"dm": (1, 0), "cm": (0.1, 0)}, 1, "dm"),
+              ("c", "Concentration", {"g/mL": (1, 0), "g/100 mL": (0.01, 0), "g/L": (1e-3, 0), "mg/mL": (1e-3, 0)}, 1, "g/mL")],
+              {"obs": "0.676", "l": "1.00", "c": "0.100"}),
+            Form("Enantiomeric excess", "% ee = 100 × [α] of the sample ÷ [α] of the pure one", [
+                 F("obs", "[α] of the sample, °"), F("pure", "[α] of the pure enantiomer, °")], excess,
+                 {"obs": "6.76", "pure": "13.52"})],
         "Retention factor": [P("Rf", "Rf = spot distance ÷ solvent distance", [
             ("rf", "Rf", None, 1, ""), ("spot", "Spot distance, cm", None, -1, "cm"),
             ("front", "Solvent front, cm", None, 1, "cm")], {"spot": "2.40", "front": "6.00"})],
@@ -811,6 +850,7 @@ CARDS = {("Solution prep", "Weigh a solid"): "solution_prep", ("Dilution", "Dilu
          ("Enzyme kinetics", "Michaelis-Menten"): "michaelis",
          ("Photon energy", "E = hν"): "planck", ("Photon energy", "E = hc/λ"): "photon",
          ("Photon energy", "c = λν"): "wave", ("Retention factor", "Rf"): "rf",
+         ("Optical rotation", "Specific rotation"): "rotation",
          ("Henderson-Hasselbalch", "pH (acid buffer)"): "ph",
          ("Henderson-Hasselbalch", "pOH (base buffer)"): "poh",
          ("Solubility (Ksp)", "Find solubility"): "ksp", ("Solubility (Ksp)", "Find Ksp"): "ksp"}
@@ -820,7 +860,8 @@ CARDS = {("Solution prep", "Weigh a solid"): "solution_prep", ("Dilution", "Dilu
 TABLES = {("ICE table", "ICE"): "ice", ("Cell potential", "From the table"): "cell",
           ("Enthalpy of reaction", "Heats of formation"): "FormationCard",
           ("Enthalpy of reaction", "Bond energies"): "BondCard", ("Enthalpy of reaction", "Hess's law"): "HessCard",
-          ("Heating curve", "Heating curve"): "HeatingCard", ("Phase diagram", "Phase diagram"): "PhaseCard"}
+          ("Heating curve", "Heating curve"): "HeatingCard", ("Phase diagram", "Phase diagram"): "PhaseCard",
+          ("Salt solution", "pH"): "SaltCard"}
 
 
 def work_lines(steps):
@@ -1008,6 +1049,9 @@ class ChemCalculatorsPanel(tk.Frame):
         elif kind == "cell":
             from ui.widgets.cell_card import CellCard
             self.card = CellCard(self.body, cell_text, work_lines, self.open_nernst)
+        elif kind == "SaltCard":
+            from ui.widgets.salt_card import SaltCard
+            self.card = SaltCard(self.body, work_lines)
         elif kind in ("HeatingCard", "PhaseCard"):
             from ui.widgets import phase_cards
             self.card = getattr(phase_cards, kind)(self.body, work_lines)
@@ -1124,7 +1168,7 @@ class ChemCalculatorsPanel(tk.Frame):
                 widget.grid(row=row, column=1, columnspan=2, sticky="ew", padx=(8, 0), pady=3)
             else:
                 widget = self.entry(self.form, row=row, column=1, padx=(8, 0), pady=3)
-                if f["units"] and len(f["units"]) <= self.unit_buttons:
+                if f["units"] and not f["dropdown"] and len(f["units"]) <= self.unit_buttons:
                     unit = self.chooser(self.form, list(f["units"]))
                     unit.choice.trace_add("write", self.live)
                     unit.config(width=sum(c.winfo_reqwidth() + 4 for c in unit.winfo_children()))
